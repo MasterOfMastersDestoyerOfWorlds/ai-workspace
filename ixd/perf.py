@@ -36,7 +36,20 @@ steps of up to 1/64 s (15.625 ms, the default Windows timer interrupt), so each 
 to one tick and the difference of two readings by up to two. Two baseline runs that happen to agree
 closely cannot shrink the threshold below what the clock can resolve.
 
-Accepting a regression. As with named diagnostics, the ticket's definition of done decides: a line
+The paired re-measure. A worktree time that looks regressed against a baseline taken at another
+moment may only be load that was there for one side (another build, an IDE). So a selector whose
+first reading is a regression is measured again right then, ``PAIRS`` times in turn: master in
+the baseline checkout, then the worktree, alternating, in the same minutes under the same load.
+The verdict comes from those pairs alone: the baseline is the mean of master's runs, the worktree
+time the mean of its runs, and the regression stands only when the worktree was slower than master
+in every pair and the means differ by more than ``max(master spread, worktree spread, floor)``.
+The paired table goes beside the rows in ``tmp/<ticket>-perf.txt`` and the sidecar json. A clean
+first reading (cached or recorded baseline) is the shortcut and costs no pairs.
+
+Accepting a regression. Only the user adds the line, from their own terminal (the
+``hooks/perf_acceptance_guard.py`` hook refuses it from any Claude tool call); an agent shows the
+paired re-measure instead. A regression that does not survive the pairs is simply ``ok``; one that
+does is accepted or refused as follows. As with named diagnostics, the ticket's definition of done decides: a line
 ``Accepts perf regression <Selector>: <reason>`` (case-insensitive, a non-empty reason required)
 lets that benchmark be slower. A failing or erroring benchmark is never accepted, and a selector
 master has no test for is reported as ``new`` and not compared.
@@ -59,6 +72,8 @@ PERF_BENCHMARKS = "perf-benchmarks"
 BASELINE_SLOT = ".perf-baseline"
 CACHE_DIR = Path.home() / ".cache" / "ixd" / "perf-baseline"
 BASELINE_RUNS = 2
+# Interleaved master/worktree runs taken when a first reading looks like a regression.
+PAIRS = 3
 # Surefire's times come from System.currentTimeMillis, whose clock steps by up to 1/64 s.
 CLOCK_TICK_SECONDS = 1 / 64
 FLOOR_SECONDS = 2 * CLOCK_TICK_SECONDS
@@ -100,6 +115,7 @@ class Row:
     verdict: str
     detail: str = ""
     source: str = ""
+    pairs: list = None
 
     def change(self):
         if self.baseline is None or self.current is None or self.baseline == 0:
@@ -336,7 +352,7 @@ def complete(runs):
 safe = perf_records.safe
 
 
-def compare(selector, master, current, accepted, recorded=None):
+def compare(selector, master, current, accepted, recorded=None, current_noise=0.0, consistent=True):
     """The table row for one benchmark.
 
     :param selector: the selector
@@ -344,6 +360,8 @@ def compare(selector, master, current, accepted, recorded=None):
     :param current: its worktree run
     :param accepted: {lower-cased selector: reason} from the definition of done
     :param recorded: the record standing in for master's runs, if one applies
+    :param current_noise: the spread of the worktree's own runs, when it has several
+    :param consistent: False when the worktree was not slower than master in every pair
     :return: the :class:`Row`
     """
     if recorded is not None:
@@ -372,13 +390,32 @@ def compare(selector, master, current, accepted, recorded=None):
     if baseline is None:
         broken = next((run.detail for run in master if run.status == BROKEN), "no baseline")
         return Row(selector, None, current.seconds, None, "FAIL", f"master's side did not run: {broken}")
-    threshold = max(noise, FLOOR_SECONDS)
-    if current.seconds - baseline <= threshold:
+    threshold = max(noise, current_noise, FLOOR_SECONDS)
+    if current.seconds - baseline <= threshold or not consistent:
         return Row(selector, baseline, current.seconds, noise, "ok", note.rstrip("; "))
     reason = accepted.get(selector.lower())
     if reason:
         return Row(selector, baseline, current.seconds, noise, "accepted", note + reason)
     return Row(selector, baseline, current.seconds, noise, "REGRESSION", note.rstrip("; "))
+
+
+def paired_row(selector, master, current, accepted):
+    """The row decided from interleaved master and worktree runs alone.
+
+    :param selector: the selector
+    :param master: master's runs, one per pair
+    :param current: the worktree's runs, one per pair
+    :param accepted: {lower-cased selector: reason} from the definition of done
+    :return: the :class:`Row`, or None when a run did not pass, so the pairs decide nothing
+    """
+    if not master or any(run.status != PASSED or not run.tests for run in master + current):
+        return None
+    walls = [run.seconds for run in current]
+    mean = Run(PASSED, current[0].tests, sum(walls) / len(walls))
+    consistent = all(wall > run.seconds for run, wall in zip(master, walls))
+    row = compare(selector, master, mean, accepted, None, max(walls) - min(walls), consistent)
+    row.pairs = [(run.seconds, wall) for run, wall in zip(master, walls)]
+    return row
 
 
 def seconds_text(value):
@@ -416,10 +453,63 @@ def table(rows, commit):
         "  ".join("-" * width for width in widths),
     ]
     out += ["  ".join(cell.ljust(width) for cell, width in zip(line, widths)) for line in lines]
+    for row in rows:
+        if row.pairs:
+            out += ["", f"{row.selector}: paired re-measure, master then worktree in turn"]
+            for number, (master, wall) in enumerate(row.pairs, 1):
+                out.append(
+                    f"  pair {number}: master {master:.3f}s  worktree {wall:.3f}s  {wall - master:+.3f}s"
+                )
     notes = [f"  {row.selector}: {row.detail}" for row in rows if row.detail]
     if notes:
         out += ["notes:"] + notes
     return "\n".join(out)
+
+
+def paired_runs(path, commit, selector):
+    """Run master and the worktree in turn, ``PAIRS`` times, master in the baseline checkout.
+
+    :param path: the worktree
+    :param commit: master's current commit
+    :param selector: the selector
+    :return: (master's runs, the worktree's runs), shorter when a run did not pass
+    """
+    slot = baseline_path(path)
+    master, current = [], []
+    with BaselineLock(slot):
+        prepare_baseline(path, commit)
+        for number in range(1, PAIRS + 1):
+            print(f"== perf pairs: {selector} pair {number} of {PAIRS}: master, then the worktree")
+            master_log = slot / "tmp" / f"perf-pair-{safe(selector)}-{number}.log"
+            master.append(run_selector(slot, selector, master_log))
+            log = path / "tmp" / f"{path.name}-perf-pair-{safe(selector)}-{number}.log"
+            current.append(run_selector(path, selector, log))
+            if any(run.status != PASSED or not run.tests for run in (master[-1], current[-1])):
+                break
+    return master, current
+
+
+def remeasure(path, commit, row, accepted, ticket_id):
+    """Replace a regressed-looking row by the verdict of paired runs, which alone decide it.
+
+    :param path: the worktree
+    :param commit: master's current commit
+    :param row: the row whose first reading looked like a regression
+    :param accepted: {lower-cased selector: reason} from the definition of done
+    :param ticket_id: the ticket whose check runs this
+    :return: the paired :class:`Row` and the worktree's last run, or the row unchanged and None
+    """
+    first = f"first reading {row.current:.3f}s vs {row.baseline:.3f}s ({row.change():+.1%})"
+    print(f"== perf: {row.selector} looks regressed ({first}); measuring master and the worktree in turn")
+    master, current = paired_runs(path, commit, row.selector)
+    paired = paired_row(row.selector, master, current, accepted)
+    if paired is None:
+        row.detail = "; ".join(filter(None, [row.detail, "a paired run did not pass; first reading kept"]))
+        return row, None
+    record_fresh_runs(path, commit, {row.selector: master}, ticket_id)
+    paired.source = f"paired re-measure {commit[:8]} ({len(master)} pairs)"
+    paired.detail = "; ".join(filter(None, [paired.detail, first]))
+    return paired, current[-1]
 
 
 def recorded_baselines(path, commit, selectors):
@@ -507,6 +597,7 @@ def write_sidecar(path, branch, ticket_id, commit, measured_tree, rows, current)
                 "current": row.current,
                 "noise": row.noise,
                 "source": row.source,
+                "pairs": row.pairs,
                 "tests": current[row.selector].tests,
                 "fingerprint": perf_records.reach(path, measured_tree, row.selector)[0],
             }
@@ -517,7 +608,7 @@ def write_sidecar(path, branch, ticket_id, commit, measured_tree, rows, current)
     target.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
 
 
-def check(path, branch, fresh_baseline=False, benchmarks=()):
+def check(path, branch, fresh_baseline=False, benchmarks=(), ignore_acceptance=False):
     """Time the ticket's benchmarks against master, print and save the table, refuse on a problem.
 
     Refuses when the diff touches a module's ``src/main`` and the ticket names no benchmarks, when
@@ -528,6 +619,7 @@ def check(path, branch, fresh_baseline=False, benchmarks=()):
     :param branch: its branch, whose upper-cased name is the ticket id
     :param fresh_baseline: run master's side again, ignoring the records and the cache
     :param benchmarks: selectors to time instead of the ticket's perf-benchmarks
+    :param ignore_acceptance: judge as if the definition of done accepted nothing
     :return: the rows, when nothing refused
     """
     ticket = worktree.ticket_for(branch) or {}
@@ -558,12 +650,15 @@ def check(path, branch, fresh_baseline=False, benchmarks=()):
     unrecorded = [selector for selector in selectors if selector not in recorded]
     master = baseline_runs(path, commit, unrecorded, force=fresh_baseline) if unrecorded else {}
     record_fresh_runs(path, commit, master, ticket_id)
-    accepted = accepted_regressions(ticket.get("definition-of-done", ""))
+    accepted = {} if ignore_acceptance else accepted_regressions(ticket.get("definition-of-done", ""))
     rows = []
     for selector in selectors:
         record = recorded.get(selector)
         row = compare(selector, master.get(selector, []), current[selector], accepted, record)
         row.source = perf_records.describe(record) if record else f"fresh run {commit[:8]}"
+        if row.verdict in ("REGRESSION", "accepted"):
+            row, last = remeasure(path, commit, row, accepted, ticket_id)
+            current[selector] = last or current[selector]
         rows.append(row)
     text = table(rows, commit)
     print(text)
@@ -583,9 +678,9 @@ def check(path, branch, fresh_baseline=False, benchmarks=()):
             )
         if regressed:
             problems.append(
-                f"{', '.join(regressed)} regressed; make it fast again, or when the cost is meant, "
-                f"accept it: generate_board.py update {ticket_id} --append-definition-of-done "
-                f'"Accepts perf regression <Selector>: <reason>"'
+                f"{', '.join(regressed)} regressed in the paired re-measure above (the worktree slower "
+                f"than master in every pair); make it fast again. An agent cannot accept a regression: "
+                f"only the user adds an acceptance, from their own terminal"
             )
         raise SystemExit("perf refused: " + "; ".join(problems))
     return rows

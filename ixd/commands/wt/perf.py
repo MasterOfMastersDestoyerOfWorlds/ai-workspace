@@ -12,6 +12,7 @@ def perf(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
     benchmark: Annotated[list[str], CliOption(multiple=True)] = (),
+    ignore_acceptance: bool = False,
 ) -> int:
     """Run the ticket's perf-benchmarks in the worktree, compare with master's baseline, refuse a regression.
 
@@ -39,13 +40,26 @@ def perf(
     worktree, change, noise, verdict, baseline source) is printed and saved to
     ``tmp/<ticket>-perf.txt``, and as JSON to ``tmp/<ticket>-perf.json``, which ``land`` records.
 
-    A regression refuses unless the definition of done accepts it with a line
-    ``Accepts perf regression <Selector>: <reason>``; failures are never accepted.
+    A selector whose first reading looks like a regression is not judged on that reading: master
+    (in the baseline worktree) and the worktree are run in turn three times, right then, and the
+    regression stands only when the worktree was slower in every pair by more than the larger of
+    the two sides' spreads and the floor. The paired table is printed with the rows and saved with
+    them. An agent cannot accept a regression (a hook refuses the line); the paired re-measure
+    decides. A regression that survives it refuses unless the user added a line ``Accepts perf
+    regression <Selector>: <reason>`` to the definition of done from their own terminal; failures
+    are never accepted.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param fresh_baseline: run master twice again, ignoring the records and the cache, and record that run
     :param benchmark: a selector to time instead of the ticket's perf-benchmarks (repeatable)
+    :param ignore_acceptance: judge as if the definition of done accepted nothing
     """
     path, branch, _ = worktree.resolve_worktree(worktree_name)
-    perf_check.check(path, branch, fresh_baseline=fresh_baseline, benchmarks=benchmark)
+    perf_check.check(
+        path,
+        branch,
+        fresh_baseline=fresh_baseline,
+        benchmarks=benchmark,
+        ignore_acceptance=ignore_acceptance,
+    )
     return 0
