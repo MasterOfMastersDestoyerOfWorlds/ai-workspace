@@ -29,12 +29,12 @@ SHELL_PROFILES = {"zsh": ".zshenv", "bash": ".bashrc", "sh": ".profile"}
 
 
 def load_manifest(path=MANIFEST):
-    """The repositories to clone: name -> {url, branch}."""
+    """The repositories under REPO_HOME: name -> {url, branch}; a repository with no remote has no url."""
     with open(path, encoding="utf-8") as handle:
         manifest = json.load(handle)
     for name, entry in manifest.items():
-        if not isinstance(entry, dict) or not entry.get("url"):
-            raise SystemExit(f"{path}: entry {name!r} needs a url")
+        if not isinstance(entry, dict):
+            raise SystemExit(f"{path}: entry {name!r} must be an object")
         entry.setdefault("branch", "main")
     return manifest
 
@@ -82,6 +82,9 @@ def clone_repositories(home, manifest, dry_run):
         target = home / name
         if (target / ".git").exists():
             print(f"  {name}: present")
+            continue
+        if not entry.get("url"):
+            print(f"  {name}: not present, and it has no remote to clone from; copy it to {target} by hand")
             continue
         elsewhere = Path.home() / name
         if elsewhere != target and same_repository(remote_url(elsewhere), entry["url"]):

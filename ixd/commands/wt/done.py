@@ -53,6 +53,13 @@ def done(
     ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
     changed since), and runs fresh only when none does.
 
+    In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
+    apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
+    passes there) and a tmp/ that holds at least one file, the evidence the change works (a
+    rendered screenshot, or the output of the command run). It then marks the ticket REVIEW; there
+    is no build, no named tests, no benchmark and no launch entry. A ticket naming several
+    repositories is marked REVIEW by the first worktree `done` finishes, so run it in each.
+
     After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
     output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
     the agent's edits, and would otherwise launch stale classes without a word.
@@ -70,6 +77,8 @@ def done(
     require_no_leftover_diagnostics(path, branch)
     require_reuse_checks(path, branch)
     require_no_duplicate_blocks(path)
+    if not (path / "pom.xml").exists():
+        return finish_without_maven(path, branch)
     build(path)
     require_generated_docs_current(path)
     refreshed = worktree.refresh_ide_classes(path)
@@ -86,6 +95,31 @@ def done(
     shot.parent.mkdir(parents=True, exist_ok=True)
     worktree.run_step("launch run", worktree.launch_command(path, entry, shot), path)
     require_screenshot(path, branch)
+    mark_review(branch)
+    return 0
+
+
+def finish_without_maven(path, branch):
+    """The gate for a worktree whose repository is not a Maven project: evidence under tmp/, then REVIEW.
+
+    :param path: the worktree directory
+    :param branch: its branch
+    :return: 0 once the ticket is marked
+    """
+    print(
+        "== no pom.xml here (not a Maven project): build, named tests, benchmarks and the launch entry "
+        "are skipped; they are Ixdar's"
+    )
+    evidence = (
+        [entry for entry in (path / "tmp").rglob("*") if entry.is_file()] if (path / "tmp").is_dir() else []
+    )
+    if not evidence:
+        raise SystemExit(
+            f"{branch}: tmp/ holds no file, so nothing shows the change working; the ticket is not marked. "
+            f"Put the evidence there (a screenshot, or the output of the command that shows it working) "
+            f"and run `ixd wt done` again."
+        )
+    print(f"== evidence: {len(evidence)} file(s) under tmp/")
     mark_review(branch)
     return 0
 

@@ -21,12 +21,19 @@ def status(worktree_name: Annotated[str, CliOption(positional=True)] = "") -> in
     files, classes and methods whose comments cite each paper the ticket names, with the section,
     the same list ``wt new`` puts in the brief.
 
+    The worktree and its repository come from the ticket's ``repo`` field, as for every ``ixd wt``
+    command; a ticket naming several repositories lists the others on an ``also:`` line.
+
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     ahead, behind = worktree.ahead_behind(path, branch, main_branch)
     changed = worktree.changed_files(path)
     print(f"worktree: {path}")
+    print(f"repo:     {path.parents[2].name}")
+    others = [other for other in worktree.ticket_worktrees(branch) if other != path]
+    if others:
+        print(f"also:     {', '.join(str(other) for other in others)} (the ticket's other repositories)")
     print(f"branch:   {branch} (commits ahead of {main_branch}: {ahead}, behind: {behind})")
     refs = worktree.git(
         path,

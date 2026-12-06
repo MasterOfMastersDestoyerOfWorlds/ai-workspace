@@ -92,6 +92,51 @@ def current_checkout():
     return top, common_dir.parent
 
 
+def ticket_repos(ticket):
+    """The repositories a ticket's work happens in: its ``repo`` field, a name or a list of names.
+
+    :param ticket: the ticket JSON, or None
+    :return: the names in order, empty when the ticket names none
+    """
+    value = (ticket or {}).get("repo")
+    names = [value] if isinstance(value, str) else list(value or [])
+    return [name.strip() for name in names if isinstance(name, str) and name.strip()]
+
+
+def search_roots(name, checkout):
+    """The checkouts whose ``.claude/worktrees`` may hold a bare worktree name, best first.
+
+    A name that is a ticket's id looks in the repositories that ticket names, so the ticket decides
+    where its worktree is; then the repository holding the current directory, then Ixdar.
+
+    :param name: a bare worktree name such as ``craw-27``
+    :param checkout: ``current_checkout()``'s result, or None
+    :return: main checkout directories, without repeats
+    """
+    roots = [CODE_ROOT / repo for repo in ticket_repos(ticket_for(name))]
+    if checkout:
+        roots.append(checkout[1])
+    roots.append(CODE_ROOT / "Ixdar")
+    return list(dict.fromkeys(roots))
+
+
+def ticket_worktrees(name, exclude=None):
+    """Every live worktree named ``name`` in the repositories its ticket names.
+
+    A ticket naming several repositories has one worktree in each, all on a branch of its name.
+
+    :param name: the worktree and branch name, such as ``dsl-62``
+    :param exclude: a worktree to leave out of the answer, such as the one just removed
+    :return: worktree directories that hold a ``.git`` entry
+    """
+    found = []
+    for repo in ticket_repos(ticket_for(name)):
+        candidate = CODE_ROOT / repo / ".claude" / "worktrees" / name
+        if (candidate / ".git").exists() and candidate != exclude:
+            found.append(candidate)
+    return found
+
+
 def shell_directory():
     """The directory the command was started in, even when it has since been deleted.
 
@@ -135,7 +180,7 @@ def leftover_directory(name_or_path):
         slot = enclosing_worktree_slot(Path(name_or_path))
     else:
         checkout = current_checkout()
-        roots = ([checkout[1]] if checkout else []) + [CODE_ROOT / "Ixdar"]
+        roots = search_roots(name_or_path, checkout)
         slots = [root / ".claude" / "worktrees" / name_or_path for root in roots]
         slot = next((candidate for candidate in slots if candidate.is_dir()), None)
     if slot is None or (slot / ".git").exists():
@@ -150,10 +195,12 @@ def leftover_directory(name_or_path):
 
 
 def locate_worktree(name_or_path):
-    """A bare name like ``craw-27`` resolves to ``<repo>/.claude/worktrees/<name>`` of the
-    repository containing the current directory (its main checkout, even when the current
-    directory is inside another worktree), falling back to REPO_HOME/Ixdar; a path is used as
-    is; no argument means the worktree containing the current directory."""
+    """A bare name like ``craw-27`` resolves to ``<repo>/.claude/worktrees/<name>`` of the first
+    repository the ticket of that name names (its ``repo`` field), then of the repository containing
+    the current directory (its main checkout, even when the current directory is inside another
+    worktree), then REPO_HOME/Ixdar; a ticket naming several repositories is reached in the later
+    ones by their worktree path, or by running from inside that worktree; a path is used as is; no
+    argument means the worktree containing the current directory."""
     leftover = leftover_directory(name_or_path)
     if leftover is not None:
         slot, main_checkout = leftover
@@ -170,13 +217,11 @@ def locate_worktree(name_or_path):
     given = Path(name_or_path)
     if given.is_dir():
         return given.resolve()
-    roots = []
     if checkout is not None:
         toplevel, main_checkout = checkout
         if toplevel.name == name_or_path and toplevel != main_checkout:
             return toplevel
-        roots.append(main_checkout)
-    roots.append(CODE_ROOT / "Ixdar")
+    roots = search_roots(name_or_path, checkout)
     for root in roots:
         candidate = root / ".claude" / "worktrees" / name_or_path
         if candidate.is_dir():
@@ -274,8 +319,9 @@ def changed_files(worktree):
 
 
 def stage_all(worktree):
-    # tmp/ stays out through Ixdar's .gitignore; naming it in a pathspec makes git refuse the add.
-    git(worktree, "add", "-A")
+    # tmp/ stays out through Ixdar's .gitignore; naming it in a plain pathspec makes git refuse the
+    # add. A repository that does not ignore tmp/ (ai-workspace, cromwell_movie) needs the exclusion.
+    git(worktree, "add", "-A", "--", ".", ":(exclude)tmp")
     return bool(git(worktree, "diff", "--cached", "--name-only"))
 
 
@@ -934,9 +980,20 @@ def brief_text(worktree, branch, main_branch):
     ticket_id = branch.upper()
     ticket_path = ticket_path_for(branch)
     ticket_line = str(ticket_path) if ticket_path else f"no ticket {ticket_id} in {TICKET_REPO}"
+    main_checkout = worktree.parents[2]
     lines = [
         "== worktree ready",
+        f"repo:     {main_checkout.name}",
         f"worktree: {worktree}",
+        f"edit:     only files under {worktree}; never {main_checkout} itself, the main checkout other work shares",
+    ]
+    others = [other for other in ticket_worktrees(branch) if other != worktree]
+    if others:
+        lines.append(
+            "also:     this ticket names more repositories; its other worktree(s): "
+            + ", ".join(str(other) for other in others)
+        )
+    lines += [
         f"branch:   {branch}, created from {main_branch}",
         "model:    the uncommitted diff in this worktree IS the proposed change; leave it uncommitted",
         f"ticket:   {ticket_id}  {ticket_line}",
@@ -1298,7 +1355,7 @@ def change_diff(worktree, base):
     start = change_start(worktree, base)
     with tempfile.TemporaryDirectory() as scratch:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        for step in (["read-tree", "HEAD"], ["add", "-A"]):
+        for step in (["read-tree", "HEAD"], ["add", "-A", "--", ".", ":(exclude)tmp"]):
             subprocess.run(["git", "-C", str(worktree), *step], env=env, capture_output=True, check=True)
         diff = subprocess.run(
             # Fixed prefixes: a user's diff.mnemonicPrefix would print c/ and i/ instead.

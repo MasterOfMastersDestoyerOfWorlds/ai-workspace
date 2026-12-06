@@ -1,6 +1,6 @@
 """List a worktree's hunks grouped by edit pattern."""
 
-from typing import Annotated, Literal
+from typing import Annotated
 
 from ... import clusters as engine
 from ... import worktree
@@ -12,7 +12,7 @@ def clusters(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     every_hunk: bool = False,
     commit: str = "",
-    repo: Literal["Ixdar", "ixdar-tickets", "ai-workspace"] = "Ixdar",
+    repo: str = "Ixdar",
 ) -> int:
     """List the change's hunks grouped by the edit they make, with the rest as unclustered.
 

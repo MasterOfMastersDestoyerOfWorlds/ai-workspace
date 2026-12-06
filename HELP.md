@@ -108,6 +108,11 @@ The main checkout is then recompiled: the VS Code Java extension does not notice
 changed underneath it, so the next F5 would otherwise run pre-merge classes and answer HTTP 404
 for routes that now exist.
 
+A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
+checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
+naming several repositories has one worktree in each: land each (by name for the first, by
+worktree path for the others); the ticket is marked DONE only when the last of them lands.
+
 A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
 ``--force``: then the worktree comes off its stack and lands as one commit holding every
 unlanded base under it, for when the top of a stack already carries all of its bases' work.
@@ -213,6 +218,10 @@ The page answers why, what, where and how fast before any diff is opened, in thi
   screenshots under ``tmp/`` as thumbnails.
 - Definition of done and todos; then, collapsed, the worktree (branch, uncommitted files, last
   agent note), changes made, the raw description, testing plan, related files and the JSON.
+
+The worktree is the one in the repository the ticket's ``repo`` field names (cromwell_movie's
+for a model ticket, not Ixdar's). A ticket naming several repositories opens every worktree
+in VS Code, and the page reads the diff of the first.
 
 A ticket with no worktree still renders, without the sections read from the diff and tmp/.
 The page is written to ``~/.cache/ixd/review/<ID>.html`` and carries buttons that open the
@@ -411,6 +420,10 @@ record.
 An ``archived`` line goes to the workspace event log (``ixd/events.py``), which every Claude
 session sees on its next prompt.
 
+A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
+naming several repositories has one worktree in each: archive each (the others by worktree
+path); the ticket is marked ARCHIVED only when the last of them is gone.
+
 Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
 tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
 
@@ -433,8 +446,7 @@ options:
 ```
 ### ixd wt clusters
 ```
-usage: ixd wt clusters [-h] [--every-hunk] [--commit COMMIT]
-                       [--repo {Ixdar,ixdar-tickets,ai-workspace}]
+usage: ixd wt clusters [-h] [--every-hunk] [--commit COMMIT] [--repo REPO]
                        [worktree_name]
 
 List the change's hunks grouped by the edit they make, with the rest as unclustered.
@@ -459,16 +471,15 @@ pattern, files and one representative hunk; the unclustered hunks, the ones to r
 as ``path:line``. Nothing is staged or changed.
 
 positional arguments:
-  worktree_name         worktree path or bare name, defaulting to the one
-                        holding the current directory
+  worktree_name    worktree path or bare name, defaulting to the one holding
+                   the current directory
 
 options:
-  -h, --help            show this help message and exit
-  --every-hunk          print every hunk of each cluster, not just one
-  --commit COMMIT       cluster this commit's diff against its parent instead
-                        of a worktree (read only)
-  --repo {Ixdar,ixdar-tickets,ai-workspace}
-                        repository under REPO_HOME holding ``--commit``
+  -h, --help       show this help message and exit
+  --every-hunk     print every hunk of each cluster, not just one
+  --commit COMMIT  cluster this commit's diff against its parent instead of a
+                   worktree (read only)
+  --repo REPO      repository under REPO_HOME holding ``--commit``
 ```
 ### ixd wt commit
 ```
@@ -543,6 +554,13 @@ regression the definition of done does not accept with ``Accepts perf regression
 ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
 changed since), and runs fresh only when none does.
 
+In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
+apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
+passes there) and a tmp/ that holds at least one file, the evidence the change works (a
+rendered screenshot, or the output of the command run). It then marks the ticket REVIEW; there
+is no build, no named tests, no benchmark and no launch entry. A ticket naming several
+repositories is marked REVIEW by the first worktree `done` finishes, so run it in each.
+
 After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
 output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
 the agent's edits, and would otherwise launch stale classes without a word.
@@ -595,18 +613,24 @@ options:
 ```
 ### ixd wt new
 ```
-usage: ixd wt new [-h] [--repo {Ixdar,ixdar-tickets,ai-workspace}]
-                  [--base BASE]
-                  ticket
+usage: ixd wt new [-h] [--repo REPO] [--base BASE] ticket
 
 Create the worktree and branch off the main branch, seed it, and print the agent brief.
+
+The repository comes from the ticket: its ``repo`` field (``generate_board.py update ID --repo
+cromwell_movie``) names the repository under REPO_HOME whose ``.claude/worktrees/<ticket>`` gets
+the worktree, so work on a cromwell_movie ticket never edits that repository's main checkout.
+A ticket naming several repositories gets a worktree in each, all on a branch of the ticket's
+name; the brief lists them all. ``--repo`` overrides the ticket (repeat it for several), and a
+name with no ticket falls back to Ixdar. Every repository is checked before any worktree is
+made, so a missing one leaves nothing behind.
 
 The branch takes the ticket's name, which is how `ixd wt done` and `ixd land` find the ticket to
 mark. The virtualenv is created up front so an agent's first command is not a cold install, and
 when difftastic is installed it becomes the repository's ``git difftool``, so a reformatted or
 rewrapped line reads as unchanged there. The
-brief that is printed is everything an agent needs to start: the paths, the ticket file, the
-verbs, and what is denied.
+brief that is printed is everything an agent needs to start: the repository and worktree
+path(s) to edit in, the ticket file, the verbs, and what is denied.
 
 When the ticket names papers (cite keys such as ``L03`` or ``LCK21a`` in its title, description,
 definition of done or ``cite-keys`` field, or an author and year such as "Liepa 2003"), the brief
@@ -620,15 +644,13 @@ the stacked worktree to see it. Once the base lands and its branch is gone, the 
 replays onto the main branch again; `ixd land` refuses it while the base is still unlanded.
 
 positional arguments:
-  ticket                worktree and branch name, usually the ticket id such
-                        as craw-27
+  ticket       worktree and branch name, usually the ticket id such as craw-27
 
 options:
-  -h, --help            show this help message and exit
-  --repo {Ixdar,ixdar-tickets,ai-workspace}
-                        repository under REPO_HOME that gets the worktree
-  --base BASE           stack on this worktree branch instead of the main
-                        branch
+  -h, --help   show this help message and exit
+  --repo REPO  repository under REPO_HOME that gets the worktree, repeatable;
+               default the ticket's repo
+  --base BASE  stack on this worktree branch instead of the main branch
 ```
 ### ixd wt perf
 ```
@@ -841,6 +863,9 @@ denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines
 probes ``wt done`` refuses unless the ticket's definition of done names them. Papers are the
 files, classes and methods whose comments cite each paper the ticket names, with the section,
 the same list ``wt new`` puts in the brief.
+
+The worktree and its repository come from the ticket's ``repo`` field, as for every ``ixd wt``
+command; a ticket naming several repositories lists the others on an ``also:`` line.
 
 positional arguments:
   worktree_name  worktree path or bare name, defaulting to the one holding the

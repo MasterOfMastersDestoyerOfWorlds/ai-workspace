@@ -110,18 +110,30 @@ def when(moment):
     return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%b %d %H:%M").rjust(12)
 
 
-def worktree_of(ticket_id, ticket):
-    """The ticket's worktree under its repo's ``.claude/worktrees`` (or Ixdar's), or None.
+def worktrees_of(ticket_id, ticket):
+    """The ticket's worktrees, one per repository its ``repo`` field names (Ixdar's as a fallback).
 
     A directory without a ``.git`` entry is what an editor leaves after ``land`` removed the
     worktree, so it does not count.
+
+    :param ticket_id: the ticket id, whose lower-cased form names the worktree
+    :param ticket: the ticket JSON
+    :return: the worktree directories, in the order the ticket names its repositories
     """
-    repos = [ticket.get("repo") or "Ixdar", "Ixdar"]
-    for repo in repos:
+    named = worktree.ticket_repos(ticket)
+    repos = named if len(named) > 1 else [*named, "Ixdar"]
+    found = []
+    for repo in dict.fromkeys(repos):
         candidate = worktree.CODE_ROOT / repo / ".claude" / "worktrees" / ticket_id.lower()
         if (candidate / ".git").exists():
-            return candidate
-    return None
+            found.append(candidate)
+    return found if len(named) > 1 else found[:1]
+
+
+def worktree_of(ticket_id, ticket):
+    """The ticket's first worktree, whose diff the page reads, or None."""
+    found = worktrees_of(ticket_id, ticket)
+    return found[0] if found else None
 
 
 def one_line(text, width=DESCRIPTION_WIDTH):
@@ -241,6 +253,10 @@ def review(
     - Definition of done and todos; then, collapsed, the worktree (branch, uncommitted files, last
       agent note), changes made, the raw description, testing plan, related files and the JSON.
 
+    The worktree is the one in the repository the ticket's ``repo`` field names (cromwell_movie's
+    for a model ticket, not Ixdar's). A ticket naming several repositories opens every worktree
+    in VS Code, and the page reads the diff of the first.
+
     A ticket with no worktree still renders, without the sections read from the diff and tmp/.
     The page is written to ``~/.cache/ixd/review/<ID>.html`` and carries buttons that open the
     worktree and the ticket JSON in VS Code. The worktree is opened with ``code <folder>``, which
@@ -268,7 +284,12 @@ def review(
     if ticket_path is None:
         raise SystemExit(f"no ticket {ticket_id} under {worktree.TICKET_REPO}/content or done")
     data = json.loads(ticket_path.read_text(encoding="utf-8"))
-    path = worktree_of(ticket_id, data)
+    paths = worktrees_of(ticket_id, data)
+    path = paths[0] if paths else None
+    if len(paths) > 1:
+        print(
+            f"== worktrees: {', '.join(str(one) for one in paths)}; the page reads the diff of {path.parent.parent.parent.name}"
+        )
     page = review_page.page_path(ticket_id)
     page.parent.mkdir(parents=True, exist_ok=True)
     page.write_text(review_page.render(data, ticket_path, path), encoding="utf-8")
@@ -279,8 +300,11 @@ def review(
         print(f"== VS Code: {ticket_id} has no worktree")
     if desktop.available():
         arrange(page, None if no_editor else path)
-        return 0
-    webbrowser.open(page.as_uri())
-    if path is not None and not no_editor:
-        focus_editor(path)
+    else:
+        webbrowser.open(page.as_uri())
+        if path is not None and not no_editor:
+            focus_editor(path)
+    if not no_editor:
+        for other in paths[1:]:
+            focus_editor(other)
     return 0

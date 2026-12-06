@@ -610,7 +610,8 @@ def render(ticket, ticket_path, worktree_path):
     badges = [f'<span class="badge status" style="background:{colour}">{e(status)}</span>']
     for label in ("epic", "repo", "priority"):
         if ticket.get(label) not in (None, ""):
-            badges.append(f'<span class="badge">{label}: {e(ticket[label])}</span>')
+            shown = ", ".join(wt.ticket_repos(ticket)) if label == "repo" else ticket[label]
+            badges.append(f'<span class="badge">{label}: {e(shown)}</span>')
     badges += [f'<span class="badge">{e(name)}</span>' for name in ticket.get("subsystem", [])]
     buttons = []
     if worktree_path:
@@ -618,7 +619,7 @@ def render(ticket, ticket_path, worktree_path):
             f'<a class="button" href="{e(vscode_link(worktree_path))}">Open worktree in VS Code</a>'
         )
     buttons.append(f'<a class="button secondary" href="{e(vscode_link(ticket_path))}">Open ticket JSON</a>')
-    repo = worktree_path or wt.CODE_ROOT / (ticket.get("repo") or "Ixdar")
+    repo = worktree_path or wt.CODE_ROOT / (next(iter(wt.ticket_repos(ticket)), "Ixdar"))
     body = [
         f'<header><div class="id">{e(ticket_id)}</div><h1>{e(ticket.get("title", ticket_id))}</h1>'
         f'<div class="meta">{"".join(badges)}</div><div class="buttons">{"".join(buttons)}</div></header>',

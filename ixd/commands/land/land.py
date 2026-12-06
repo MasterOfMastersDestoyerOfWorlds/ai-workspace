@@ -68,6 +68,11 @@ def land(
     changed underneath it, so the next F5 would otherwise run pre-merge classes and answer HTTP 404
     for routes that now exist.
 
+    A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
+    checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
+    naming several repositories has one worktree in each: land each (by name for the first, by
+    worktree path for the others); the ticket is marked DONE only when the last of them lands.
+
     A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
     ``--force``: then the worktree comes off its stack and lands as one commit holding every
     unlanded base under it, for when the top of a stack already carries all of its bases' work.
@@ -161,7 +166,7 @@ def land(
         worktree.remove_leftovers(path)
 
     if not no_mark:
-        mark_ticket_done(branch)
+        mark_ticket_done(branch, landed=path)
     for base in folded:
         retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark)
     ticket = worktree.ticket_for(branch) or {}
@@ -348,7 +353,7 @@ def clean_up_leftover(slot, main_checkout):
         print(f"== {slot.name} is not in {main_branch}; branch and ticket left alone")
     ticket = worktree.ticket_for(slot.name)
     if merged and ticket and ticket.get("status") != "DONE":
-        mark_ticket_done(slot.name)
+        mark_ticket_done(slot.name, landed=slot)
     editor.return_to_main_checkout(slot, main_checkout)
     worktree.remove_leftovers(slot)
     if worktree.enclosing_worktree_slot(worktree.shell_directory()) == slot:
@@ -414,17 +419,27 @@ def require_already_merged(main_checkout, branch, main_branch):
     print(f"== {branch} already merged into {main_branch}; cleaning up only")
 
 
-def mark_ticket_done(branch):
+def mark_ticket_done(branch, landed=None):
     """Mark the branch's ticket DONE, now that its change is on the main branch.
 
     A failure here only warns: the merge has already happened, so aborting would leave a worse state
-    than an unmarked ticket. A branch with no ticket is fine.
+    than an unmarked ticket. A branch with no ticket is fine. A ticket naming several repositories
+    stays unmarked while a worktree of it is left in another one, so the last land marks it.
 
     :param branch: the worktree's branch, whose upper-cased name is the ticket id
+    :param landed: the worktree just landed, which does not count as one left
     """
     ticket = worktree.ticket_for(branch)
     if not ticket:
         print(f"== ticket: no {branch.upper()} in {TICKET_REPO}; nothing to mark")
+        return
+    remaining = worktree.ticket_worktrees(branch, exclude=landed)
+    if remaining:
+        print(
+            f"== ticket: {ticket['id']} left as it is; still has worktree(s) in "
+            + ", ".join(str(one) for one in remaining)
+            + " (the last one to land marks it DONE)"
+        )
         return
     worktree.ticket_command("mark", "done", ticket["id"], after="the merge itself is done")
 

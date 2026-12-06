@@ -53,8 +53,14 @@ def added_java_lines(worktree):
     """
     with tempfile.TemporaryDirectory() as scratch:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        for step in (["read-tree", "HEAD"], ["add", "-A", "--", "*.java"]):
-            subprocess.run(["git", "-C", str(worktree), *step], env=env, capture_output=True, check=True)
+        subprocess.run(
+            ["git", "-C", str(worktree), "read-tree", "HEAD"], env=env, capture_output=True, check=True
+        )
+        # No check: in a repository with no .java file git refuses the pathspec (exit 128), and
+        # there is then nothing to add and nothing to diff.
+        subprocess.run(
+            ["git", "-C", str(worktree), "add", "-A", "--", "*.java"], env=env, capture_output=True
+        )
         diff = subprocess.run(
             ["git", "-C", str(worktree), "diff", "--cached", "-M", "--no-prefix", "--no-color", "-U0", "HEAD"]
             + ["--", "*.java"],

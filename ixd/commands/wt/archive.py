@@ -33,6 +33,10 @@ def archive(
     An ``archived`` line goes to the workspace event log (``ixd/events.py``), which every Claude
     session sees on its next prompt.
 
+    A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
+    naming several repositories has one worktree in each: archive each (the others by worktree
+    path); the ticket is marked ARCHIVED only when the last of them is gone.
+
     Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
     tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
 
@@ -74,7 +78,12 @@ def archive(
         worktree.git(main_checkout, "branch", "-D", branch)
         worktree.remove_leftovers(path)
 
-    if not no_mark:
+    remaining = worktree.ticket_worktrees(branch, exclude=path)
+    if remaining and not no_mark:
+        print(
+            f"== ticket: left as it is; still has worktree(s) in {', '.join(str(one) for one in remaining)}"
+        )
+    elif not no_mark:
         mark_ticket_archived(branch, ticket, tag, archived, reason.strip())
     events.record("archived", (ticket or {}).get("id", branch), tag=tag, reason=reason.strip())
     print(f"archived; restore with: git worktree add {path} {tag}")

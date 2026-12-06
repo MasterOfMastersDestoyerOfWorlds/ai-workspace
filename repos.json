@@ -14,5 +14,8 @@
     "obsidian": {
         "url": "https://github.com/MasterOfMastersDestoyerOfWorlds/obsidian.git",
         "branch": "master"
+    },
+    "cromwell_movie": {
+        "branch": "master"
     }
 }
