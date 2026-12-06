@@ -80,17 +80,31 @@ class Citation:
     by_name: bool
 
 
-def canonical(key):
-    """The form two spellings of one key share: initials sorted, no ``*``, digits and suffix kept.
+def canonical(key, papers=None):
+    """The form two spellings of one key share: initials upper-case, no ``*``, digits and suffix kept.
+
+    A key whose initials are another order of exactly one library key's (``LCKB19`` for ``LCBK19``)
+    resolves to that key; ``EBC13`` and ``BCE13`` stay apart because both are in the library.
 
     :param key: a cite key such as ``LCBK19``, ``BCE*13`` or ``BCE_13``
+    :param papers: the library, {canonical key: Paper}, to resolve a misordered key against
     :return: the canonical form, or None when the text is not shaped like a key
     """
     parts = KEY_PARTS.match(key.strip())
     if not parts:
         return None
     letters, _marker, digits, suffix = parts.groups()
-    return "".join(sorted(letters.upper())) + digits + suffix
+    form = letters.upper() + digits + suffix
+    if papers is None or form in papers:
+        return form
+    anagrams = [other for other in papers if anagram(other) == anagram(form)]
+    return anagrams[0] if len(anagrams) == 1 else form
+
+
+def anagram(form):
+    """A canonical key with its initials sorted, which every order of those initials shares."""
+    letters, _marker, digits, suffix = KEY_PARTS.match(form).groups()
+    return "".join(sorted(letters)) + digits + suffix
 
 
 def library(directories=PAPER_DIRS):
@@ -150,12 +164,12 @@ def ticket_keys(ticket, papers):
     """
     found = {}
     for key in ticket.get(CITE_KEYS_FIELD) or []:
-        form = canonical(key)
+        form = canonical(key, papers)
         if form:
             found.setdefault(form, key.strip())
     text = "\n".join(str(ticket.get(field) or "") for field in TICKET_TEXT_FIELDS)
     for token in KEY_TOKEN.findall(text):
-        form = canonical(token)
+        form = canonical(token, papers)
         if form in papers:
             found.setdefault(form, token)
     for form, paper in papers.items():
@@ -171,14 +185,17 @@ def ticket_keys(ticket, papers):
     return [(written, form) for form, written in found.items()]
 
 
-def key_pattern(key):
-    """The pattern matching every spelling of a key: its initials in any order, with or without ``*``.
+def key_pattern(key, form, papers):
+    """The pattern matching every spelling of a key: its initials in any order no other library key uses, with or without ``*``.
 
     :param key: the key as written
+    :param form: its canonical key
+    :param papers: the library, {canonical key: Paper}
     :return: a compiled pattern
     """
     letters, _marker, digits, suffix = KEY_PARTS.match(key.strip()).groups()
     orders = {"".join(order) for order in itertools.permutations(letters)} if len(letters) <= 5 else {letters}
+    orders = {order for order in orders if order.upper() + digits + suffix not in papers.keys() - {form}}
     spellings = sorted(
         {order + marker for order in orders for marker in ("", "*", "_", "+")}, key=len, reverse=True
     )
@@ -322,7 +339,7 @@ def scan(worktree, keys, papers):
     """
     matchers = {}
     for written, form in keys:
-        patterns = [(key_pattern(written), False)]
+        patterns = [(key_pattern(written, form, papers), False)]
         paper = papers.get(form)
         if paper:
             patterns += [(pattern, True) for pattern in name_patterns(paper, papers)]

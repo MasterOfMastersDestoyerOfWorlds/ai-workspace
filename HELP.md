@@ -223,9 +223,10 @@ Under Hyprland the page opens in a browser window of its own on the first empty 
 right of every workspace in use, VS Code goes on the one after it (a window already showing
 the worktree is moved there, not duplicated), and the view switches to the page.
 
-With no ticket, every ticket in the REVIEW state is listed with its description and a score in
-brackets, the number of open tickets that depend on it directly or through a chain, highest
-score first; move with
+With no ticket, every ticket in the REVIEW state is listed with its description, the time it
+was done (``review-at``, stamped by ``generate_board.py mark review``; for older tickets the
+time ``ixd wt done`` took its launch screenshot) and a score in brackets, the number of open
+tickets that depend on it directly or through a chain, most recently done first; move with
 the up and down arrows (or k and j) or type an entry's number, then press enter to open it.
 
 positional arguments:
@@ -345,9 +346,10 @@ positional arguments:
                       main branch.
     continue          After the conflict markers are gone, finish the
                       interrupted sync.
-    done              Sync, refuse leftover diagnostics, build, run the named
-                      tests, time the benchmarks, run the launch entry, check
-                      tmp/, mark REVIEW.
+    done              Sync, refuse leftover diagnostics, unchecked new nodes
+                      and duplicate blocks, build, check generated docs, run
+                      the named tests, time the benchmarks, run the launch
+                      entry, check tmp/, mark REVIEW.
     launch-add        Add one entry to the worktree's .vscode/launch.json,
                       keeping the file's comments.
     launch-list       Print the launch entry names this worktree offers, with
@@ -507,7 +509,19 @@ options:
 ```
 usage: ixd wt done [-h] [--fresh-baseline] [worktree_name]
 
-Sync, refuse leftover diagnostics, build, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+
+Before the build, every node id and public class the diff adds under ``src/main`` must be
+named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
+"<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
+existing node or class was looked for and does not fit, each entry with a search of its own
+(two entries sharing one search text refuse); and no block the diff adds, main or
+test source, may repeat code the module or the change already has (the edit hook's
+DuplicateBlock report, with no opt-out).
+
+After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
+CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
+them stale is refused with the files named.
 
 Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
 the diff adds are refused unless the ticket's definition of done names them: strip them, or
@@ -545,7 +559,7 @@ options:
 ### ixd wt launch-add
 ```
 usage: ixd wt launch-add [-h] --scene SCENE [--property PROPERTY]
-                         [--name NAME]
+                         [--name NAME] [--heap HEAP]
                          [worktree_name]
 
 Add one entry to the worktree's .vscode/launch.json, keeping the file's comments.
@@ -563,6 +577,8 @@ options:
   --scene SCENE        scene id passed to IxdarWindow
   --property PROPERTY  JVM system property written as -DKEY=VALUE, repeatable
   --name NAME          entry name, defaulting to "TICKET: scene"
+  --heap HEAP          maximum JVM heap written as -Xmx<heap>, e.g. 14g for
+                       models past the default heap
 ```
 ### ixd wt launch-list
 ```

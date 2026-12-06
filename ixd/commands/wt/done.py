@@ -1,14 +1,17 @@
 """Verify a worktree's work and hand it to the user."""
 
 import fnmatch
+import json
+import subprocess
 import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, perf, worktree
+from ... import diagnostics, perf, reuse, worktree
 from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
+GEN_DOCS_SOURCE = "ixdar_automation_cli/cli_commands/gen_docs.py"
 
 
 @cli_command
@@ -16,7 +19,19 @@ def done(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
 ) -> int:
-    """Sync, refuse leftover diagnostics, build, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+    """Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+
+    Before the build, every node id and public class the diff adds under ``src/main`` must be
+    named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
+    "<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
+    existing node or class was looked for and does not fit, each entry with a search of its own
+    (two entries sharing one search text refuse); and no block the diff adds, main or
+    test source, may repeat code the module or the change already has (the edit hook's
+    DuplicateBlock report, with no opt-out).
+
+    After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
+    CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
+    them stale is refused with the files named.
 
     Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
     the diff adds are refused unless the ticket's definition of done names them: strip them, or
@@ -48,12 +63,15 @@ def done(
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, build, run the named tests, time the benchmarks, run the launch entry, "
+        f"== done {branch}: sync, check reuse and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, "
         f"check tmp/, mark REVIEW"
     )
     worktree.sync(path, branch, main_branch)
     require_no_leftover_diagnostics(path, branch)
+    require_reuse_checks(path, branch)
+    require_no_duplicate_blocks(path)
     build(path)
+    require_generated_docs_current(path)
     refreshed = worktree.refresh_ide_classes(path)
     if refreshed:
         print(
@@ -131,6 +149,62 @@ def require_no_leftover_diagnostics(path, branch):
     )
 
 
+def require_reuse_checks(path, branch):
+    """Refuse a new node id or public class the ticket's reuse-checks do not name.
+
+    :param path: the worktree directory
+    :param branch: its branch, whose upper-cased name is the ticket id
+    """
+    ticket = worktree.ticket_for(branch) or {}
+    ticket_id = ticket.get("id", branch.upper())
+    repeated = reuse.repeated_searches(ticket)
+    if repeated:
+        listing = "\n".join(f"  {', '.join(names)}" for names in repeated)
+        raise SystemExit(
+            f"reuse checks of {ticket_id} share one search text between entries; nothing marked.\n"
+            f"{listing}\nEach class does its own job: grep every module's src/main/java for that job "
+            f"(point in polygon, segment intersection, clipping, ...) and `nodes --like` it, then "
+            f"replace the entry (--remove-reuse-check, --add-reuse-check) with that search, the "
+            f"closest code it found by file, and why that code does not fit or extend."
+        )
+    left = reuse.unchecked(path, ticket)
+    if not left:
+        print("== reuse checks: every new node and public class has one, each with its own search")
+        return
+    listing = "\n".join(f"  {kind} {name}" for name, kind in left)
+    raise SystemExit(
+        f"the diff adds {len(left)} node(s) or public class(es) that no reuse check of {ticket_id} "
+        f"names; nothing marked.\n{listing}\nFor each, search for an existing one by what it does "
+        f'(`uv run ixdar-cli nodes --like "<the need in a sentence>"`, `nodes --search <word>`, a '
+        f"grep of src/main for the operation), then extend the closest one or fold the new code "
+        f"into it. When none fits, record why:\n  generate_board.py update {ticket_id} "
+        f'--add-reuse-check "<name>: searched <queries>; closest <existing>; <why none fits>"\n'
+        f"The create-node skill has the method."
+    )
+
+
+def require_no_duplicate_blocks(path):
+    """Refuse when a block the diff adds repeats code the module or the change already has.
+
+    The same DuplicateBlock check the checkstyle edit hook reports after each edit, run over the
+    whole diff, main and test sources. There is no opt-out: call the existing code, or extract
+    one helper both places use.
+
+    :param path: the worktree directory
+    """
+    reports = reuse.duplicate_blocks(path)
+    if not reports:
+        print("== duplicate blocks: none added")
+        return
+    listing = "\n".join(f"  {report}" for report in reports)
+    raise SystemExit(
+        f"the diff adds {len(reports)} block(s) that repeat existing code; nothing marked.\n{listing}\n"
+        f"Call the code it repeats, or extract one helper both places use. A report that is wrong "
+        f"(two blocks that only look alike) is a bug in hooks/method_index.py: say so in the report "
+        f"and file a ticket instead of rewording the code to dodge it."
+    )
+
+
 def build(path):
     """Compile the worktree, preferring the project's own build command over raw maven.
 
@@ -141,6 +215,40 @@ def build(path):
         print("== build: no pom.xml here, skipped")
     else:
         worktree.run_step("build", command, path)
+
+
+def require_generated_docs_current(path):
+    """Refuse when the docs ``ixdar-cli gen-docs`` writes from the code differ from the build's.
+
+    Runs after the build, which rewrites the node catalog and the routes manifest those docs are
+    read from, so a node, port or grammar change without a ``gen-docs`` run is caught here.
+
+    :param path: the worktree directory; a checkout without the generator is skipped
+    """
+    if not (path / GEN_DOCS_SOURCE).exists():
+        print("== generated docs: no gen-docs here, skipped")
+        return
+    result = subprocess.run(
+        ["uv", "run", "ixdar-cli", "gen-docs", "--check"],
+        cwd=path,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    start = result.stdout.find("{")
+    try:
+        report = json.loads(result.stdout[start:]) if start >= 0 else {}
+    except json.JSONDecodeError:
+        report = {}
+    if result.returncode == 0 and report.get("ok"):
+        print("== generated docs: current")
+        return
+    drifted = report.get("drifted") or [(result.stdout + result.stderr).strip()[-400:]]
+    raise SystemExit(
+        f"generated docs are stale: {', '.join(drifted)}; nothing marked. Run "
+        f"`uv run ixdar-cli gen-docs` in the worktree and keep what it writes."
+    )
 
 
 def require_launch_entry(path, branch):

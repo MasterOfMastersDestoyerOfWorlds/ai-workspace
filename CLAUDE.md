@@ -124,7 +124,9 @@ brief), `wt sync <ticket>` (rebase that diff onto the current master and leave i
 again), `wt launch-add <ticket> --scene <id>` (write the launch.json entry as JSONC, comments
 intact) and `wt done <ticket>` (sync, refuse debugging scaffolding the ticket's definition of done
 does not name — log lines, public counters, describe/dump helpers, sample limits, `*Probe.java`
-files, found by `ixd/diagnostics.py` — build, run the ticket's `verify-tests` when it names any
+files, found by `ixd/diagnostics.py` — build, refuse when `ixdar-cli gen-docs --check` reports a
+generated doc stale (Ixdar's CLAUDE.md command list, the CLI README and the dsl-modelling skill
+are written from the code), run the ticket's `verify-tests` when it names any
 (Maven `-Dtest` selectors set with `generate_board.py update ID --add-verify-test`; a selector
 matching no test refuses), time the ticket's `perf-benchmarks` against master (selectors set with
 `generate_board.py update ID --add-perf-benchmark`, required when the diff touches any `src/main`;

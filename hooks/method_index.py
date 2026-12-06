@@ -72,6 +72,17 @@ MIN_LOCAL_BLOCK_TOKENS = 45
 # Covered tokens over the chain's extent, on each side: below it the chain is scattered idiom
 # matches strung together, not one block.
 BLOCK_DENSITY = 0.6
+# A block whose window hashes repeat at a period of at most TABLE_PERIOD for TABLE_SHARE of its
+# length is a table of rows (port docs, vertex attribute lists), not copied logic.
+TABLE_PERIOD = 12
+TABLE_SHARE = 0.9
+
+# A local declared with an empty value (a no-argument constructor, a sized array, a literal or
+# null), as ``block_tokens`` normalises it; such statements do not count toward a clone's size.
+_ELEMENT = r"(?:I|boolean|byte|char|short|int|long|float|double)"
+DECLARATION = re.compile(
+    rf"^{_ELEMENT}(?: \[ \])* I = (?:new I \( \)|new {_ELEMENT}(?: \[ [^;{{}}]*? \])+|L|null|true|false) ;$"
+)
 
 # How far apart, in tokens, two hits of one chain may be, and how much more one side may skip
 # than the other: the room for a statement or a filter one copy has and the other does not.
@@ -331,6 +342,29 @@ def winnow(hashes):
     return chosen
 
 
+def declaration_positions(texts):
+    """The positions of tokens in statements that only declare a local with an empty value.
+
+    ``Vector3f axis = new Vector3f();``, ``int[] rows = new int[count];``, ``double sum = 0;``:
+    every method doing vector maths opens with a run of these, and once names are placeholders
+    two unrelated runs match token for token. They are scaffolding, not logic, so a block clone
+    does not count them toward its size.
+
+    :param texts: a body's tokens as ``block_tokens`` normalises them
+    :return: the set of positions inside such statements
+    """
+    found = set()
+    start = 0
+    for position, text in enumerate(texts):
+        if text in ("{", "}"):
+            start = position + 1
+        elif text == ";":
+            if DECLARATION.match(" ".join(texts[start : position + 1])):
+                found.update(range(start, position + 1))
+            start = position + 1
+    return found
+
+
 def body_prints(texts, lines, full):
     """A body's winnowed fingerprints with their token positions and line spans.
 
@@ -349,6 +383,7 @@ def body_prints(texts, lines, full):
     if full:
         prints["hashes"] = hashes
         prints["lines"] = lines
+        prints["declarations"] = sorted(declaration_positions(texts))
     return prints
 
 
@@ -920,7 +955,8 @@ def block_clones(queries, targets, lookup, change=()):
                 covered = set()
                 for query_at, _, _ in chain:
                     covered.update(range(query_at, query_at + KGRAM))
-                added_tokens = sum(flags[position] for position in covered)
+                scaffolding = set(body.get("declarations", ()))
+                added_tokens = sum(flags[position] for position in covered if position not in scaffolding)
                 target_tokens = len(
                     {at for _, target_at, _ in chain for at in range(target_at, target_at + KGRAM)}
                 )
@@ -938,16 +974,36 @@ def block_clones(queries, targets, lookup, change=()):
                         "targetSpan": chain[-1][1] + KGRAM - chain[0][1],
                         "local": other_label in local,
                         "distinct": len({body["hashes"][query_at] for query_at, _, _ in chain}),
+                        "table": is_table(body["hashes"][chain[0][0] : chain[-1][0] + 1]),
                     }
                 )
     return clones
 
 
+def is_table(hashes):
+    """Whether a run of window hashes is one short unit repeated: a data table such as a
+    ``socketDocs`` map of ``Map.entry(PORT.name, "text")`` rows, which normalises to the same
+    tokens in every node because its literals become placeholders.
+
+    :param hashes: the KGRAM-window hashes the clone's chain spans in the added body
+    :return: true when some period of at most TABLE_PERIOD windows repeats at TABLE_SHARE of them
+    """
+    if len(hashes) < 2 * TABLE_PERIOD:
+        return False
+    for period in range(1, TABLE_PERIOD + 1):
+        same = sum(hashes[index] == hashes[index - period] for index in range(period, len(hashes)))
+        if same >= TABLE_SHARE * (len(hashes) - period):
+            return True
+    return False
+
+
 def reported_clones(clones):
-    """The clones big enough to report, each pair once, best first."""
+    """The clones big enough to report, each pair once, best first; data tables are left out."""
     kept = []
     seen = set()
     for clone in sorted(clones, key=lambda clone: -clone["tokens"]):
+        if clone.get("table"):
+            continue
         floor = MIN_LOCAL_BLOCK_TOKENS if clone["local"] else MIN_BLOCK_TOKENS
         if min(clone["tokens"], clone["targetTokens"]) < floor:
             continue

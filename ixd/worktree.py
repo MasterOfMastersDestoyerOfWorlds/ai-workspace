@@ -782,14 +782,18 @@ def module_holding(worktree, relative):
     return None
 
 
-def launch_entry(worktree, name, scene, properties):
+def launch_entry(worktree, name, scene, properties, heap=""):
     """A java launch configuration running one scene id, with each ``k=v`` property as ``-Dk=v``.
 
     The project is the module holding IxdarWindow (``ixdar-desktop``, formerly ``ixdar-app``) and
     the working directory the module holding the shaders the scenes hot-reload by relative path
-    (``ixdar-engine``, formerly ``ixdar-app``).
+    (``ixdar-engine``, formerly ``ixdar-app``). A ``heap`` such as ``14g`` becomes ``-Xmx14g``.
     """
     vm_args = LAUNCH_VM_ARGS
+    if heap:
+        if not re.fullmatch(r"\d+[kKmMgG]?", heap):
+            raise SystemExit(f"--heap {heap!r} is not a JVM size such as 14g")
+        vm_args += f" -Xmx{heap}"
     for prop in properties:
         if "=" not in prop:
             raise SystemExit(f"--property {prop!r} is not key=value")
@@ -941,8 +945,12 @@ def brief_text(worktree, branch, main_branch):
         f"  ixd wt sync {branch}        replay your diff onto the current {main_branch} (run it first, and for newer {main_branch})",
         f"  ixd wt launch-add {branch} --scene <id> [--property k=v]   the .vscode/launch.json entry for the user's F5",
         f"  ixd wt perf {branch}        time the ticket's perf-benchmarks against {main_branch}; refuses a regression",
-        f"  ixd wt done {branch}        sync, refuse leftover diagnostics, build, time the benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
-        "perf:     a diff touching src/main needs perf-benchmarks: generate_board.py update ID --add-perf-benchmark <Selector>",
+        f"  ixd wt done {branch}        sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, time the benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
+        'reuse:    before writing a node or class, search by need: uv run ixdar-cli nodes --like "<what it must do>"; extend',
+        "          the closest one. Each new node id or public class needs generate_board.py update ID --add-reuse-check",
+        '          "<name>: searched <queries>; closest <existing>; <why none fits>" (the create-node skill)',
+        "duplicates: a block repeating existing code (the edit hook's DuplicateBlock) refuses `wt done`; call or extract",
+        "perf:    a diff touching src/main needs perf-benchmarks: generate_board.py update ID --add-perf-benchmark <Selector>",
         "diagnostics: log lines, public counters, describe/dump methods, SAMPLE_LIMITs and *Probe.java do not land",
         "          unless the ticket's definition of done names them; `wt status` lists the ones in your diff",
         "long runs: foreground, output redirected to tmp/<name>.log, then read that file; never the harness tasks/ directory",

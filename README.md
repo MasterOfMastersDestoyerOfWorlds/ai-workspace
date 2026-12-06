@@ -114,7 +114,7 @@ uv run black ixd hooks
 | [`ixd wt clusters`](#ixd-wt-clusters) | List the change's hunks grouped by the edit they make, with the rest as unclustered. |
 | [`ixd wt commit`](#ixd-wt-commit) | Make one squashed commit of the whole diff on top of the main branch. |
 | [`ixd wt continue`](#ixd-wt-continue) | After the conflict markers are gone, finish the interrupted sync. |
-| [`ixd wt done`](#ixd-wt-done) | Sync, refuse leftover diagnostics, build, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW. |
+| [`ixd wt done`](#ixd-wt-done) | Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW. |
 | [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the worktree's .vscode/launch.json, keeping the file's comments. |
 | [`ixd wt launch-list`](#ixd-wt-launch-list) | Print the launch entry names this worktree offers, with their scene arguments. |
 | [`ixd wt new`](#ixd-wt-new) | Create the worktree and branch off the main branch, seed it, and print the agent brief. |
@@ -321,9 +321,10 @@ Under Hyprland the page opens in a browser window of its own on the first empty 
 right of every workspace in use, VS Code goes on the one after it (a window already showing
 the worktree is moved there, not duplicated), and the view switches to the page.
 
-With no ticket, every ticket in the REVIEW state is listed with its description and a score in
-brackets, the number of open tickets that depend on it directly or through a chain, highest
-score first; move with
+With no ticket, every ticket in the REVIEW state is listed with its description, the time it
+was done (``review-at``, stamped by ``generate_board.py mark review``; for older tickets the
+time ``ixd wt done`` took its launch screenshot) and a score in brackets, the number of open
+tickets that depend on it directly or through a chain, most recently done first; move with
 the up and down arrows (or k and j) or type an entry's number, then press enter to open it.
 
 | argument | default | meaning |
@@ -512,11 +513,23 @@ refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 
 ### ixd wt done
 
-Sync, refuse leftover diagnostics, build, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
 
 ```
 ixd wt done [WORKTREE_NAME] [--fresh-baseline]
 ```
+
+Before the build, every node id and public class the diff adds under ``src/main`` must be
+named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
+"<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
+existing node or class was looked for and does not fit, each entry with a search of its own
+(two entries sharing one search text refuse); and no block the diff adds, main or
+test source, may repeat code the module or the change already has (the edit hook's
+DuplicateBlock report, with no opt-out).
+
+After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
+CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
+them stale is refused with the files named.
 
 Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
 the diff adds are refused unless the ticket's definition of done names them: strip them, or
@@ -552,7 +565,7 @@ the agent's edits, and would otherwise launch stale classes without a word.
 Add one entry to the worktree's .vscode/launch.json, keeping the file's comments.
 
 ```
-ixd wt launch-add --scene SCENE [WORKTREE_NAME] [--property PROPERTY] [--name NAME]
+ixd wt launch-add --scene SCENE [WORKTREE_NAME] [--property PROPERTY] [--name NAME] [--heap HEAP]
 ```
 
 The file is edited as JSONC, so comments a human left survive. The result is parsed before it is
@@ -565,6 +578,7 @@ they are verification aids, not part of the change.
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--property` | — | JVM system property written as -DKEY=VALUE, repeatable |
 | `--name` | — | entry name, defaulting to "TICKET: scene" |
+| `--heap` | — | maximum JVM heap written as -Xmx<heap>, e.g. 14g for models past the default heap |
 
 ### ixd wt launch-list
 

@@ -1,0 +1,115 @@
+"""The reuse gates `ixd wt done` runs before the build: no new node or public class without a
+record of the search for an existing one, and no block of code the module already has.
+
+Agents duplicated code because a brief named a node to write, a search depended on guessing the
+name, and the edit-time DuplicateBlock report was a message an agent could read past. A ticket's
+``reuse-checks`` (``generate_board.py update ID --add-reuse-check``) carry one entry per node id
+or public class the change adds, ``<name>: searched <...>; closest <...>; <why none fits>``, and
+the block clones on lines the diff adds are found by the same index the checkstyle edit hook
+uses (``hooks/method_index.py``).
+"""
+
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+REUSE_CHECKS = "reuse-checks"
+MAIN_SOURCES = "*/src/main/java/*.java"
+NODE_ID = re.compile(r'@MeshNodeAnnotation\(\s*id\s*=\s*"(?P<id>[^"]+)"')
+HEAD_NODE_ID = r'@MeshNodeAnnotation\([[:space:]]*id[[:space:]]*=[[:space:]]*"[^"]+"'
+PUBLIC_TYPE = (
+    r"^public\s+(?:(?:final|abstract|sealed|non-sealed|static)\s+)*(?:class|record|interface|enum)\s+{}\b"
+)
+DUPLICATE_BLOCK_TAG = "[DuplicateBlock]"
+SEARCHED = re.compile(r"^(?P<name>[^:]+):\s*searched (?P<searched>.+?); closest ", re.DOTALL)
+HOOKS = Path(__file__).resolve().parents[1] / "hooks"
+
+
+def git(path, *arguments):
+    """The stdout lines of one git command run in the worktree."""
+    result = subprocess.run(
+        ["git", "-C", str(path), *arguments],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    )
+    return result.stdout.splitlines()
+
+
+def added_names(path):
+    """The node ids and public class names the worktree has and its base (HEAD) does not.
+
+    Compared as sets, so a class moved to another package or a node file renamed is not new.
+
+    :param path: the worktree directory
+    :return: ``{name: kind}``, kind ``node`` or ``class``; a new class that declares a new node
+        is listed by its node id only
+    """
+    changed = set(git(path, "diff", "--name-only", "HEAD", "--", MAIN_SOURCES))
+    changed |= set(git(path, "ls-files", "--others", "--exclude-standard", "--", MAIN_SOURCES))
+    base_stems = {Path(relative).stem for relative in git(path, "ls-tree", "-r", "--name-only", "HEAD")}
+    base_ids = {
+        match.group("id")
+        for line in git(path, "grep", "-h", "-o", "-E", HEAD_NODE_ID, "HEAD", "--", MAIN_SOURCES)
+        for match in [NODE_ID.search(line)]
+        if match
+    }
+    names = {}
+    for relative in sorted(changed):
+        if not (path / relative).is_file():
+            continue
+        text = (path / relative).read_text(encoding="utf-8", errors="replace")
+        ids = [match.group("id") for match in NODE_ID.finditer(text) if match.group("id") not in base_ids]
+        names.update({node: "node" for node in ids})
+        stem = Path(relative).stem
+        if (
+            not ids
+            and stem not in base_stems
+            and re.search(PUBLIC_TYPE.format(re.escape(stem)), text, re.MULTILINE)
+        ):
+            names[stem] = "class"
+    return names
+
+
+def checked_names(ticket):
+    """The names the ticket's reuse-checks entries cover, from the text before each first colon."""
+    return {entry.split(":", 1)[0].strip() for entry in ticket.get(REUSE_CHECKS) or []}
+
+
+def unchecked(path, ticket):
+    """The new node ids and public classes no reuse-checks entry names, sorted, with their kind."""
+    covered = checked_names(ticket)
+    return sorted((name, kind) for name, kind in added_names(path).items() if name not in covered)
+
+
+def repeated_searches(ticket):
+    """The reuse-checks entries whose search repeats another entry's, as groups of names.
+
+    One search pasted onto every class records nothing about any one of them: each class does
+    its own job, and the code that may already do that job is found by searching for it.
+
+    :param ticket: the ticket JSON
+    :return: sorted lists of two or more names that share one search text
+    """
+    by_search = {}
+    for entry in ticket.get(REUSE_CHECKS) or []:
+        match = SEARCHED.match(entry.strip())
+        if match:
+            searched = " ".join(match.group("searched").lower().split())
+            by_search.setdefault(searched, []).append(match.group("name").strip())
+    return sorted(sorted(names) for names in by_search.values() if len(names) > 1)
+
+
+def duplicate_blocks(path):
+    """The DuplicateBlock reports for the lines the worktree's diff adds, main and test sources.
+
+    :param path: the worktree directory
+    :return: one report line per added block that repeats code the module or the change has
+    """
+    if str(HOOKS) not in sys.path:
+        sys.path.insert(0, str(HOOKS))
+    import method_index
+
+    return [report for report in method_index.diff_reports(str(path)) if report.endswith(DUPLICATE_BLOCK_TAG)]

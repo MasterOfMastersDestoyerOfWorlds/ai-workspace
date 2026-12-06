@@ -37,6 +37,20 @@ same segmenter (SendMessage) with "continue" and the judge's verdict file path a
 `continue`, and a fresh judge each round, so no judge carries the last one's opinion. Only the
 judge ends the run; neither the segmenter nor the orchestrator can declare it finished.
 
+## Look before segmenting
+
+Segmentation costs a segmenter and a judge per round, so the orchestrator looks at an organic mesh
+(an animal, a body, a scan) before briefing anyone. Open it in a scene, take one `multiview`
+capture (`--shading curvature --headlight`), save it under `tmp/`, and look at it. Brief a
+segmenter only when both hold:
+
+- the task needs named parts of this mesh (a later step reads the labels: a body plan, a rig, a
+  per-part edit). A mesh that is only rendered, sculpted against or replaced does not;
+- the mesh is worth cutting: the parts the task names are present and readable in the capture,
+  not a blob, a fused clump or a broken scan.
+
+When either fails, stop and tell the user what the capture shows, with its path; do not segment.
+
 ## How a segmentation is built
 
 A segmentation is a chain of DSL statements in one `.dsl` file. Each statement takes the one

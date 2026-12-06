@@ -3,6 +3,7 @@
 import json
 import shutil
 import webbrowser
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
@@ -16,6 +17,7 @@ DESCRIPTION_WIDTH = 160
 
 
 CLOSED = ("DONE", "ARCHIVED")
+REVIEW_AT = "review-at"
 
 
 def status_of(ticket):
@@ -62,20 +64,50 @@ def dependents(tickets):
     return found
 
 
-def review_tickets():
-    """Every live ticket in the REVIEW state, as (id, ticket JSON, score), highest score first.
+def done_time(ticket_id, ticket):
+    """When the ticket was handed back for review, as a datetime, or None when nothing says.
 
-    The score is how many open tickets depend on the ticket, directly or through a chain; ties go
-    by id.
+    ``review-at``, which ``generate_board.py mark review`` stamps, when the ticket has it. A
+    ticket marked before that field existed falls back to its worktree's
+    ``tmp/<id>-launch.png``, the screenshot ``ixd wt done`` takes just before it marks REVIEW.
+    """
+    stamp = ticket.get(REVIEW_AT)
+    if stamp:
+        try:
+            return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%S%z")
+        except ValueError:
+            pass
+    path = worktree_of(ticket_id, ticket)
+    shot = path / "tmp" / f"{ticket_id.lower()}-launch.png" if path else None
+    if shot is not None and shot.exists():
+        return datetime.fromtimestamp(shot.stat().st_mtime).astimezone()
+    return None
+
+
+def review_tickets():
+    """Every live ticket in the REVIEW state, as (id, ticket JSON, score, done time), the most
+    recently done first; tickets with no done time go last, by id.
+
+    The score is how many open tickets depend on the ticket, directly or through a chain.
     """
     tickets = live_tickets()
     scores = {ticket_id: len(ids) for ticket_id, ids in dependents(tickets).items()}
     found = [
-        (ticket_id, ticket, scores[ticket_id])
+        (ticket_id, ticket, scores[ticket_id], done_time(ticket_id, ticket))
         for ticket_id, ticket in tickets.items()
         if status_of(ticket) == "REVIEW"
     ]
-    return sorted(found, key=lambda item: (-item[2], item[0]))
+    return sorted(
+        found, key=lambda item: (item[3] is None, -(item[3].timestamp() if item[3] else 0), item[0])
+    )
+
+
+def when(moment):
+    """A done time as the menu shows it: the time today, the date and time before today."""
+    if moment is None:
+        return "     --     "
+    local = moment.astimezone()
+    return local.strftime("%H:%M" if local.date() == datetime.now().date() else "%b %d %H:%M").rjust(12)
 
 
 def worktree_of(ticket_id, ticket):
@@ -105,9 +137,9 @@ def choose():
         print("no tickets are in REVIEW")
         return None
     entries = []
-    for ticket_id, ticket, score in tickets:
+    for ticket_id, ticket, score, done in tickets:
         marker = "" if worktree_of(ticket_id, ticket) else "  (no worktree)"
-        entry = [f"[{score:>2}] {ticket_id:<11} {ticket.get('title', '')}{marker}"]
+        entry = [f"{when(done)} [{score:>2}] {ticket_id:<11} {ticket.get('title', '')}{marker}"]
         if ticket.get("description"):
             entry.append(one_line(ticket["description"]))
         entries.append(entry)
@@ -218,9 +250,10 @@ def review(
     right of every workspace in use, VS Code goes on the one after it (a window already showing
     the worktree is moved there, not duplicated), and the view switches to the page.
 
-    With no ticket, every ticket in the REVIEW state is listed with its description and a score in
-    brackets, the number of open tickets that depend on it directly or through a chain, highest
-    score first; move with
+    With no ticket, every ticket in the REVIEW state is listed with its description, the time it
+    was done (``review-at``, stamped by ``generate_board.py mark review``; for older tickets the
+    time ``ixd wt done`` took its launch screenshot) and a score in brackets, the number of open
+    tickets that depend on it directly or through a chain, most recently done first; move with
     the up and down arrows (or k and j) or type an entry's number, then press enter to open it.
 
     :param ticket: ticket id such as ``craw-29``; omit it to choose from the tickets in REVIEW

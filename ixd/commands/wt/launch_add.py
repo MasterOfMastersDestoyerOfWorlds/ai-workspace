@@ -14,6 +14,7 @@ def launch_add(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     property: Annotated[list[str], CliOption(multiple=True)] = (),
     name: str = "",
+    heap: str = "",
 ) -> int:
     """Add one entry to the worktree's .vscode/launch.json, keeping the file's comments.
 
@@ -25,6 +26,7 @@ def launch_add(
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param property: JVM system property written as -DKEY=VALUE, repeatable
     :param name: entry name, defaulting to "TICKET: scene"
+    :param heap: maximum JVM heap written as -Xmx<heap>, e.g. 14g for models past the default heap
     """
     path, branch, _ = worktree.resolve_worktree(worktree_name)
     entry_name = name or f"{branch.upper()}: {scene}"
@@ -38,7 +40,7 @@ def launch_add(
         if str(entry.get("name")) == entry_name:
             raise SystemExit(f"{launch_file} already has an entry named {entry_name!r}; nothing written")
     updated = worktree.insert_launch_entry(
-        text, worktree.launch_entry(path, entry_name, scene, list(property))
+        text, worktree.launch_entry(path, entry_name, scene, list(property), heap)
     )
     try:
         worktree.parse_jsonc(updated)

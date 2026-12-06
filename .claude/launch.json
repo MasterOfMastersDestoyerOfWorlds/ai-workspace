@@ -6,6 +6,12 @@
       "runtimeExecutable": "python3",
       "runtimeArgs": ["-m", "http.server", "-d", "/Users/acw28/Code/hy3d/out-crawfish", "8765"],
       "port": 8765
+    },
+    {
+      "name": "cromwell-boards",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "--project", "../cromwell_movie", "python", "../cromwell_movie/tools/serve.py", "8766"],
+      "port": 8766
     }
   ]
 }
