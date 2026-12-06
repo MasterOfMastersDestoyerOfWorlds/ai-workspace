@@ -137,6 +137,7 @@ def land(
             print(f"== removed ticket launch entries: {', '.join(removed)}")
 
     if worktree.changed_files(path):
+        require_clean_main_files(path, main_checkout)
         print(f"== squash-commit {branch}")
         worktree.commit(path, branch, main_branch, subject)
         landed = worktree.git(path, "rev-parse", "--short", "HEAD")
@@ -400,6 +401,29 @@ def default_message(branch, body):
     if body == "description" and ticket.get("description"):
         return subject + "\n\n" + ticket["description"]
     return subject
+
+
+def require_clean_main_files(path, main_checkout):
+    """Refuse before the squash commit when the main checkout has uncommitted edits to files the change touches.
+
+    Git will not fast-forward over them, so without this the land would stop after committing on the
+    branch, which leaves it behind master once those edits are committed.
+
+    :param path: the worktree, its change as the uncommitted diff
+    :param main_checkout: the repository's main checkout
+    """
+
+    def touched(checkout):
+        status = worktree.git(checkout, "status", "--porcelain", "--untracked-files=all")
+        return {line[3:].split(" -> ")[-1].strip('"') for line in status.splitlines() if line.strip()}
+
+    overlap = sorted(touched(path) & touched(main_checkout))
+    if overlap:
+        raise SystemExit(
+            f"the main checkout {main_checkout} has uncommitted edits to files this change touches, "
+            f"which the fast-forward would overwrite; commit or move them first; nothing was committed or merged:\n"
+            + "\n".join(f"  {name}" for name in overlap)
+        )
 
 
 def require_already_merged(main_checkout, branch, main_branch):

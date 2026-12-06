@@ -319,9 +319,10 @@ def changed_files(worktree):
 
 
 def stage_all(worktree):
-    # tmp/ stays out through Ixdar's .gitignore; naming it in a plain pathspec makes git refuse the
-    # add. A repository that does not ignore tmp/ (ai-workspace, cromwell_movie) needs the exclusion.
-    git(worktree, "add", "-A", "--", ".", ":(exclude)tmp")
+    # tmp/ stays out through Ixdar's .gitignore, and git refuses an add whose pathspec names an
+    # ignored path, even as an exclusion. Only a repository that does not ignore tmp/ gets it.
+    ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", "tmp/"]).returncode == 0
+    git(worktree, "add", "-A", "--", ".", *([] if ignored else [":(exclude)tmp"]))
     return bool(git(worktree, "diff", "--cached", "--name-only"))
 
 
