@@ -1194,25 +1194,46 @@ def sync(worktree, branch, main_branch):
         return False
     # A stacked change replays only its own commits: the base's commits before the fork may have
     # been re-committed or squash-landed under other hashes, and must not be replayed again.
-    onto = ["--onto", main_branch, fork] if fork else [main_branch]
-    replay = subprocess.run(
+    if replay(worktree, branch, main_branch, fork):
+        unpack(worktree, branch, main_branch)
+    return True
+
+
+def replay(worktree, branch, main_branch, upstream=None):
+    """Rebase the parked change onto the main branch, stopping on conflicts like `sync`.
+
+    :param worktree: the worktree directory
+    :param branch: its branch
+    :param main_branch: the branch to replay onto
+    :param upstream: the commit the change sits on when only its own commits replay (a stack fork or
+        the commit an earlier rebase went onto); None replays everything the branch has over main
+    :return: True when the rebase finished and the caller must unpack, False when it was already
+        finished here (a rerere resolution continued through `continue_rebase`)
+    """
+    onto = ["--onto", main_branch, upstream] if upstream else [main_branch]
+    result = subprocess.run(
         ["git", "-C", str(worktree), "rebase", "--quiet", *onto], capture_output=True, text=True
     )
-    if replay.returncode != 0:
-        conflicts = git(worktree, "diff", "--name-only", "--diff-filter=U", check=False)
-        if not conflicts and not conflict_markers(worktree):
-            # git rerere replayed a resolution recorded by an earlier sync and stopped for review.
-            print(f"{branch}: conflict resolved from an earlier sync (git rerere); continuing")
-            continue_rebase(worktree, branch, main_branch)
-            return True
-        raise SystemExit(
-            f"{branch}: replaying onto {main_branch} stopped on conflicts. The rebase is left in "
-            f"progress: fix the conflict markers in the files below, then run `continue`; or run "
-            f"`abort` to put everything back as it was.\n"
-            f"conflicting files:\n" + "\n".join(f"  {c}" for c in conflicts.splitlines())
-        )
-    unpack(worktree, branch, main_branch)
-    return True
+    if result.returncode == 0:
+        return True
+    conflicts = git(worktree, "diff", "--name-only", "--diff-filter=U", check=False)
+    if not conflicts and not conflict_markers(worktree):
+        # git rerere replayed a resolution recorded by an earlier sync and stopped for review.
+        print(f"{branch}: conflict resolved from an earlier sync (git rerere); continuing")
+        continue_rebase(worktree, branch, main_branch)
+        return False
+    raise SystemExit(
+        f"{branch}: replaying onto {main_branch} stopped on conflicts. The rebase is left in "
+        f"progress: fix the conflict markers in the files below, then run `continue`; or run "
+        f"`abort` to put everything back as it was.\n"
+        f"conflicting files:\n" + "\n".join(f"  {c}" for c in conflicts.splitlines())
+    )
+
+
+def rebase_onto(worktree):
+    """The commit the rebase in progress replays onto, or None when git records none."""
+    path = Path(git(worktree, "rev-parse", "--absolute-git-dir")) / "rebase-merge" / "onto"
+    return path.read_text().strip() if path.is_file() else None
 
 
 def unpack(worktree, branch, main_branch):
@@ -1278,6 +1299,7 @@ def continue_rebase(worktree, branch, main_branch):
                 f"recreate it or run `abort`"
             )
     git(worktree, "add", "-A")
+    onto = rebase_onto(worktree)
     step = subprocess.run(
         ["git", "-C", str(worktree), "-c", "core.editor=true", "rebase", "--continue"],
         capture_output=True,
@@ -1289,6 +1311,13 @@ def continue_rebase(worktree, branch, main_branch):
             f"{branch}: next commit conflicted; fix and run `continue` again.\n"
             f"conflicting files:\n" + "\n".join(f"  {c}" for c in conflicts.splitlines())
         )
+    if onto and onto != git(worktree, "rev-parse", main_branch):
+        # The main branch moved while the sync sat stopped: the finished rebase is a commit on the
+        # old tip, and unpacking it onto the new tip would revert what landed in between. Replay it
+        # onto the new tip first (conflicts stop here the same way), and unpack only when done.
+        print(f"{branch}: {main_branch} moved while the sync was stopped; replaying onto it again")
+        if not replay(worktree, branch, main_branch, onto):
+            return
     unpack(worktree, branch, main_branch)
 
 
