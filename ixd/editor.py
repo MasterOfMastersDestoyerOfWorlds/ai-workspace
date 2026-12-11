@@ -1,10 +1,14 @@
-"""Move a VS Code window off a worktree that is about to disappear, back to the main checkout.
+"""Close the VS Code windows on a worktree that is about to disappear, then delete its folder.
 
-VS Code's command line cannot address one window by name: ``code -r <folder>`` reuses the last
-active window. So the window that shows the worktree is found first, from the window titles
-``code --status`` prints (the default title carries the folder's name) and from the last active
-window VS Code records in its ``storage.json``, and ``-r`` is used only when it will land on that
-window. Otherwise the user is told which window to switch.
+The windows are closed through the window system (Win32 ``WM_CLOSE`` on Windows, ``hyprctl`` under
+Hyprland), found by the title VS Code gives them (``... - <folder> - Visual Studio Code``). Where
+neither is available the older fallback is used: VS Code's command line cannot address one window
+by name, ``code -r <folder>`` reuses the last active window, so the window is switched to the main
+checkout only when ``-r`` will land on it, and otherwise the user is told which window to switch.
+
+``land`` normally runs in the terminal of the very window it closes, which would kill it; so from a
+VS Code terminal the close and the deletion are handed to a detached process (``python -m
+ixd.editor``) that waits for ``land`` to exit first and logs to ``<event log dir>/land-cleanup.log``.
 """
 
 import json
@@ -13,15 +17,25 @@ import platform
 import re
 import shutil
 import subprocess
+import sys
 import time
 from pathlib import Path
 
 CODE = "code"
 CODE_TIMEOUT_SECONDS = 10
 WORKSPACE_EXIT_TIMEOUT_SECONDS = 60
+WINDOW_CLOSE_TIMEOUT_SECONDS = 30
+FOLDER_REMOVE_TIMEOUT_SECONDS = 60
+PARENT_EXIT_TIMEOUT_SECONDS = 600
 POLL_SECONDS = 0.5
 WINDOW_LINE = re.compile(r"\bwindow \[\d+\] \((.*)\)\s*$")
 APP_SUFFIX = " - Visual Studio Code"
+WM_CLOSE = 0x0010
+SYNCHRONIZE = 0x00100000
+DETACHED_PROCESS = 0x00000008
+CREATE_NEW_PROCESS_GROUP = 0x00000200
+CREATE_BREAKAWAY_FROM_JOB = 0x01000000
+CLEANUP_LOG = "land-cleanup.log"
 
 
 def storage_path():
@@ -134,9 +148,19 @@ def processes_mentioning(markers):
     :param markers: strings to look for, such as a workspace storage directory
     :return: the matching command lines
     """
+    if os.name == "nt":
+        # Each line "<pid> <command line>"; the Java server names its workspace storage in -data.
+        command = [
+            "powershell",
+            "-NoProfile",
+            "-Command",
+            'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }',
+        ]
+    else:
+        command = ["ps", "-eo", "pid=,args="]
     try:
         listing = subprocess.run(
-            ["ps", "-eo", "pid=,args="], capture_output=True, text=True, timeout=CODE_TIMEOUT_SECONDS
+            command, capture_output=True, text=True, timeout=CODE_TIMEOUT_SECONDS * 3
         ).stdout
     except (OSError, subprocess.SubprocessError):
         return []
@@ -175,26 +199,193 @@ def wait_for_workspace_to_close(folder):
     return True
 
 
-def running_inside(worktree):
-    """Whether this process runs in a VS Code terminal opened in the worktree.
+def running_in_vscode():
+    """Whether this process runs in a VS Code terminal, which may belong to a window being closed.
 
-    Switching that window's folder closes its terminals, so the switch has to wait until the
-    command has done everything else.
-
-    :param worktree: the worktree directory
-    :return: True when the switch must be the last thing done
+    Closing that window kills its terminals, so the close has to happen after the command exits.
+    Any VS Code terminal counts, not only one whose directory is in the worktree: a terminal can
+    sit anywhere and still belong to the worktree's window.
     """
-    if os.environ.get("TERM_PROGRAM") != "vscode":
+    return os.environ.get("TERM_PROGRAM") == "vscode"
+
+
+def win32_windows():
+    """(handle, title) of every visible top-level window; Windows only."""
+    import ctypes
+    from ctypes import wintypes
+
+    user32 = ctypes.windll.user32
+    found = []
+
+    def visit(handle, _):
+        if user32.IsWindowVisible(handle):
+            length = user32.GetWindowTextLengthW(handle)
+            if length:
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(handle, buffer, length + 1)
+                found.append((handle, buffer.value))
+        return True
+
+    user32.EnumWindows(ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)(visit), 0)
+    return found
+
+
+def editor_windows(folder):
+    """Handles of the VS Code windows showing the folder, or None when windows cannot be listed here.
+
+    :param folder: the workspace folder
+    :return: Win32 handles on Windows, Hyprland addresses under Hyprland, else None
+    """
+    if os.name == "nt":
+        return [
+            handle
+            for handle, title in win32_windows()
+            if title.endswith(APP_SUFFIX) and shows_folder(title, folder)
+        ]
+    from .commands.review import _desktop
+
+    if not _desktop.available():
+        return None
+    return [
+        client["address"]
+        for client in _desktop.clients()
+        if client["class"].lower() in _desktop.CODE_CLASSES and shows_folder(client["title"], folder)
+    ]
+
+
+def close_windows(folder):
+    """Close every VS Code window showing the folder and wait until they are gone.
+
+    A window with unsaved files asks before closing; it is waited for, then reported.
+
+    :param folder: the workspace folder
+    :return: False when windows cannot be closed on this system (the caller falls back), else True
+    """
+    windows = editor_windows(folder)
+    if windows is None:
         return False
-    try:
-        here = Path.cwd()
-    except OSError:
-        here = Path(os.environ.get("PWD", "/"))
-    try:
-        here.absolute().relative_to(worktree.absolute())
-    except ValueError:
-        return False
+    if not windows:
+        return True
+    print(f"== VS Code: closing {len(windows)} window(s) on {folder.name}")
+    for window in windows:
+        if os.name == "nt":
+            import ctypes
+
+            ctypes.windll.user32.PostMessageW(window, WM_CLOSE, 0, 0)
+        else:
+            from .commands.review import _desktop
+
+            _desktop.hyprctl("dispatch", "closewindow", f"address:{window}")
+    deadline = time.monotonic() + WINDOW_CLOSE_TIMEOUT_SECONDS
+    while editor_windows(folder):
+        if time.monotonic() > deadline:
+            print(f"== VS Code: a window on {folder.name} did not close (unsaved files?); close it yourself")
+            return True
+        time.sleep(POLL_SECONDS)
+    wait_for_workspace_to_close(folder)
     return True
+
+
+def remove_folder(folder):
+    """Delete a worktree folder git no longer tracks, retrying while an exiting editor still holds files.
+
+    :param folder: the worktree directory
+    """
+    from . import worktree
+
+    deadline = time.monotonic() + FOLDER_REMOVE_TIMEOUT_SECONDS
+    while folder.is_dir() and not (folder / ".git").exists() and time.monotonic() < deadline:
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.is_dir():
+            time.sleep(POLL_SECONDS)
+    worktree.remove_leftovers(folder)
+
+
+def close_and_remove(folder, main_checkout, remove=True):
+    """Close the VS Code windows on the folder, then delete it when asked.
+
+    :param folder: the worktree directory, removed from git or about to be
+    :param main_checkout: the main checkout, which the fallback switches a window to
+    :param remove: delete the folder afterwards
+    """
+    if not close_windows(folder):
+        return_to_main_checkout(folder, main_checkout)
+    if remove:
+        remove_folder(folder)
+
+
+def close_and_remove_after_exit(folder, main_checkout, ticket):
+    """Hand the close and the deletion to a detached process that starts once this one has exited.
+
+    Run from the terminal of the window being closed, this command would be killed by the close;
+    the detached process survives it.
+
+    :param folder: the worktree directory
+    :param main_checkout: the main checkout, also the detached process's directory
+    :param ticket: the ticket id, for the event that reports the outcome
+    """
+    from . import events
+
+    log = events.log_path().parent / CLEANUP_LOG
+    log.parent.mkdir(parents=True, exist_ok=True)
+    command = [sys.executable, "-m", "ixd.editor", str(os.getpid()), str(folder), str(main_checkout), ticket]
+    with log.open("a", encoding="utf-8") as output:
+        options = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": output,
+            "stderr": subprocess.STDOUT,
+            "cwd": str(main_checkout),
+        }
+        if os.name != "nt":
+            subprocess.Popen(command, start_new_session=True, **options)
+        else:
+            flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            try:
+                # Outside the terminal's job object, which VS Code may kill with the window.
+                subprocess.Popen(command, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **options)
+            except OSError:
+                subprocess.Popen(command, creationflags=flags, **options)
+    print(f"== VS Code: the window on {folder.name} closes and its folder is deleted once land exits ({log})")
+
+
+def wait_for_exit(pid):
+    """Block until the process exits, or the time limit passes.
+
+    :param pid: the process id
+    """
+    if os.name == "nt":
+        import ctypes
+
+        handle = ctypes.windll.kernel32.OpenProcess(SYNCHRONIZE, False, pid)
+        if handle:
+            ctypes.windll.kernel32.WaitForSingleObject(handle, PARENT_EXIT_TIMEOUT_SECONDS * 1000)
+            ctypes.windll.kernel32.CloseHandle(handle)
+        return
+    deadline = time.monotonic() + PARENT_EXIT_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        try:
+            os.kill(pid, 0)
+        except OSError:
+            return
+        time.sleep(POLL_SECONDS)
+
+
+def detached_cleanup(pid, folder, main_checkout, ticket):
+    """The detached process: wait for land, close the windows, delete the folder, record the outcome.
+
+    :param pid: the land process to outlive
+    :param folder: the worktree directory
+    :param main_checkout: the main checkout
+    :param ticket: the ticket id the outcome is recorded under
+    """
+    from . import events
+
+    wait_for_exit(pid)
+    print(f"== {time.strftime('%Y-%m-%d %H:%M:%S')} cleaning up {folder}")
+    close_and_remove(folder, main_checkout)
+    outcome = "folder left in place" if folder.exists() else "window closed, folder deleted"
+    events.record("cleaned up", ticket, folder=str(folder), outcome=outcome)
+    print(f"== {outcome}")
 
 
 def started_inside(folder):
@@ -251,3 +442,7 @@ def return_to_main_checkout(worktree, main_checkout):
         return
     print(f"== VS Code: switched the {worktree.name} window to {main_checkout} ({why})")
     wait_for_workspace_to_close(worktree)
+
+
+if __name__ == "__main__":
+    detached_cleanup(int(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4])

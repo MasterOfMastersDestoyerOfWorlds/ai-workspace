@@ -218,15 +218,16 @@ def baseline_path(path):
     return worktree.main_checkout_of(path) / ".claude" / "worktrees" / BASELINE_SLOT
 
 
-def prepare_baseline(path, commit):
+def prepare_baseline(path, commit, slot=None):
     """Create the baseline checkout, or move it to ``commit``, clearing its build when it moves.
 
     :param path: any worktree of the repository
     :param commit: master's current commit
+    :param slot: another scratch checkout to keep on master (``ixd/watertight.py`` has its own), default the perf baseline
     :return: the baseline directory
     """
     main = worktree.main_checkout_of(path)
-    slot = baseline_path(path)
+    slot = slot or baseline_path(path)
     if not (slot / ".git").exists():
         if slot.exists():
             raise SystemExit(f"{slot} exists but is not a worktree; delete it so ixd can recreate it")

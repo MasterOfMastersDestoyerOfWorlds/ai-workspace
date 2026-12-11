@@ -45,16 +45,18 @@ def land(
     the worktree and its branch. Mark the branch's ticket DONE, which happens after the removal so
     the ticket CLI's unmerged-worktree guard sees the landed state.
 
-    Before the removal, a VS Code window that shows the worktree is switched to the main checkout
-    with ``code -r``, so its Java extension stops writing into the directory being deleted; this
-    waits until the very end when land itself runs in that window's terminal, which the switch
-    would close. ``code -r`` is used only when it will reach that window (the only window, or the
-    last active one); otherwise the output says which window to switch. Whatever the extension
-    wrote back meanwhile is cleared once more after the rebuild.
+    Every VS Code window that shows the worktree is closed and the worktree folder is deleted,
+    always (``ixd/editor.py``). Run from a VS Code terminal, which may be that window's own, the
+    close would kill land, so land finishes everything else first and hands the close and the
+    deletion to a detached process that waits for land to exit; it logs to ``land-cleanup.log``
+    beside the event log and records a ``cleaned up`` event with the outcome. Run from anywhere
+    else, the windows are closed before the removal. A window with unsaved files asks before it
+    closes. Where windows cannot be closed (no Win32 and no Hyprland), the window is switched to the
+    main checkout with ``code -r`` instead, when that will reach it.
 
     If git cannot delete the folder because the editor keeps writing into it, the land goes on:
     git's record of the worktree is dropped, and the branch, the DONE mark and the rebuild still
-    happen; the folder is cleared at the end.
+    happen; the folder is deleted at the end.
 
     Run on a folder git no longer has a worktree for (already landed, but an editor kept writing
     into it, or the shell still sits in the deleted directory), it finishes the cleanup: a branch
@@ -155,16 +157,17 @@ def land(
     else:
         require_already_merged(main_checkout, branch, main_branch)
 
-    switch_last = keep_worktree or editor.running_inside(path)
-    if not switch_last:
-        editor.return_to_main_checkout(path, main_checkout)
+    close_last = not keep_worktree and editor.running_in_vscode()
+    if not keep_worktree and not close_last:
+        editor.close_and_remove(path, main_checkout, remove=False)
     if keep_worktree:
         print(f"== kept worktree {path} and branch {branch}")
     else:
         print(f"== remove worktree {path} and branch {branch}")
-        remove_worktree_record(main_checkout, path)
+        worktree.remove_worktree_record(main_checkout, path)
         worktree.git(main_checkout, "branch", "-d", branch)
-        worktree.remove_leftovers(path)
+        if not close_last:
+            editor.remove_folder(path)
 
     if not no_mark:
         mark_ticket_done(branch, landed=path)
@@ -181,10 +184,10 @@ def land(
         if not no_build:
             rebuild_main_checkout(main_checkout)
     finally:
-        if not keep_worktree:
-            if switch_last:
-                editor.return_to_main_checkout(path, main_checkout)
-            worktree.remove_leftovers(path)
+        if close_last:
+            editor.close_and_remove_after_exit(path, main_checkout, ticket.get("id", branch))
+        elif not keep_worktree:
+            editor.remove_folder(path)
     print("done")
     return 0
 
@@ -284,11 +287,11 @@ def retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark):
     else:
         print(f"== remove {base}'s worktree and branch")
         if slot:
-            editor.return_to_main_checkout(slot, main_checkout)
-            remove_worktree_record(main_checkout, slot)
+            editor.close_and_remove(slot, main_checkout, remove=False)
+            worktree.remove_worktree_record(main_checkout, slot)
         worktree.git(main_checkout, "branch", "-D", base)
         if slot:
-            worktree.remove_leftovers(slot)
+            editor.remove_folder(slot)
     ticket = worktree.ticket_for(base)
     if no_mark or not ticket:
         return
@@ -297,32 +300,6 @@ def retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark):
     done = "the merge itself is done"
     if worktree.ticket_command("update", ticket["id"], "--add-changes", note, after=done):
         worktree.ticket_command("mark", "done", ticket["id"], after=done)
-
-
-def remove_worktree_record(main_checkout, path):
-    """Remove the worktree from git, tolerating a folder an editor keeps writing into.
-
-    Run from the terminal of the VS Code window that shows the worktree, ``land`` switches that
-    window away only at the very end, so the Java extension is still writing ``target-ide/`` while
-    git deletes the folder: git removes the tracked files and its own record, then fails on the
-    final directory removal with "Directory not empty". That folder is cleared at the end of
-    ``land``; the branch deletion, the DONE mark and the rebuild must not be skipped over it.
-
-    :param main_checkout: the repository's main checkout
-    :param path: the worktree directory
-    """
-    removal = subprocess.run(
-        ["git", "-C", str(main_checkout), "worktree", "remove", "--force", str(path)],
-        capture_output=True,
-        text=True,
-    )
-    if removal.returncode == 0:
-        return
-    worktree.git(main_checkout, "worktree", "prune")
-    listing = worktree.git(main_checkout, "worktree", "list", "--porcelain").splitlines()
-    if f"worktree {path}" in listing:
-        raise SystemExit(f"git worktree remove failed and git still lists {path}:\n{removal.stderr.strip()}")
-    print("== git dropped the worktree but not its folder (an editor is writing into it); cleared at the end")
 
 
 def clean_up_leftover(slot, main_checkout):
@@ -355,8 +332,10 @@ def clean_up_leftover(slot, main_checkout):
     ticket = worktree.ticket_for(slot.name)
     if merged and ticket and ticket.get("status") != "DONE":
         mark_ticket_done(slot.name, landed=slot)
-    editor.return_to_main_checkout(slot, main_checkout)
-    worktree.remove_leftovers(slot)
+    if editor.running_in_vscode():
+        editor.close_and_remove_after_exit(slot, main_checkout, (ticket or {}).get("id", slot.name))
+    else:
+        editor.close_and_remove(slot, main_checkout)
     if worktree.enclosing_worktree_slot(worktree.shell_directory()) == slot:
         print(f"your shell is still in the deleted folder: cd {main_checkout}")
     print("done")

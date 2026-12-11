@@ -2,12 +2,13 @@
 
 import fnmatch
 import json
+import re
 import subprocess
 import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, perf, reuse, worktree
+from ... import diagnostics, perf, reuse, watertight, worktree
 from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
@@ -19,15 +20,40 @@ def done(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
 ) -> int:
-    """Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+    """Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+
+    First the ticket's record: every ticket needs a ``review-summary``; a ticket of kind ``bug``
+    needs its ``incident`` (what went wrong and where) and an ``incident-check`` that re-runs the
+    incident's own case with the fix and names an existing capture under ``tmp/``
+    (``generate_board.py update ID --incident-check``), so a bug is never closed without showing
+    that the thing which incited it now works.
 
     Before the build, every node id and public class the diff adds under ``src/main`` must be
     named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
     "<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
     existing node or class was looked for and does not fit, each entry with a search of its own
-    (two entries sharing one search text refuse); and no block the diff adds, main or
+    (two entries sharing one search text refuse); every node id the diff adds must be called by a
+    ``.dsl`` file the change adds or edits, here or in the ticket's worktree of another
+    repository (the model it was written for, a library group, or a fixture), so no node lands
+    unused; and no block the diff adds, main or
     test source, may repeat code the module or the change already has (the edit hook's
     DuplicateBlock report, with no opt-out).
+
+    Production meshes must be watertight. A ``.dsl`` the change adds or edits under ``assets/`` or
+    ``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's cromwell_movie
+    worktree when ``done`` runs in the Ixdar one, and the other way round; Ixdar's own DSLs,
+    fixtures and demos are not production and are not checked) is built headless, each output
+    (the ``final`` node of a built file, else each ``out_<material>``, plus the geometry any
+    ``export_mesh`` writes) counted by ``ixdar-cli mesh-topology``, and an output with a boundary
+    edge or a non-manifold edge is refused, naming the file, the line, the node and the counts.
+    An output is exempt only when its DSL marks it open and says why, as a comment on the
+    output's line or the comment line directly above it: ``out_flag = transform_geometry(...)  #
+    open: a flag is one sheet by design``. A marker with no reason (``# open``), or one word, is
+    refused, and every exemption is printed with its reason. It runs in the ticket's Ixdar
+    worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a detached
+    checkout of master ixd keeps. ``ixd wt watertight`` runs this check alone, on the changed
+    DSLs or on ``--file`` paths, and ``ixd wt watertight-sweep`` runs it over every production
+    DSL and writes the report of the open ones.
 
     After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
     CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
@@ -70,13 +96,15 @@ def done(
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, check reuse and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, "
+        f"== done {branch}: sync, check reuse and duplicate blocks, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, "
         f"check tmp/, mark REVIEW"
     )
     worktree.sync(path, branch, main_branch)
+    require_ticket_record(path, branch)
     require_no_leftover_diagnostics(path, branch)
     require_reuse_checks(path, branch)
     require_no_duplicate_blocks(path)
+    watertight.require_watertight(path, branch)
     if not (path / "pom.xml").exists():
         return finish_without_maven(path, branch)
     build(path)
@@ -93,10 +121,40 @@ def done(
     print(f"== launch entry: {entry.get('name')} (scene {entry.get('args')})")
     shot = path / "tmp" / f"{branch}-launch.png"
     shot.parent.mkdir(parents=True, exist_ok=True)
+    started = time.time()
     worktree.run_step("launch run", worktree.launch_command(path, entry, shot), path)
+    require_scene_loaded(path, started)
     require_screenshot(path, branch)
     mark_review(branch)
     return 0
+
+
+SCENE_FAILURES = ("DSL load failed", 'Exception in thread "main"')
+
+
+def require_scene_loaded(path, since):
+    """Refuse a launch whose scene logged a load failure, which ``ixdar-cli launch`` exits 0 on.
+
+    A scene that cannot load its DSL (an unknown node, a parse error) still opens, takes a
+    screenshot of an empty view and exits cleanly, so the launch step's exit code says nothing.
+    The scene logs written since the launch began are read for the failure lines instead.
+
+    :param path: the worktree directory
+    :param since: the time the launch began, as from ``time.time()``
+    """
+    logs = [log for log in (path / "tmp" / "logs").glob("*.log") if log.stat().st_mtime >= since]
+    failures = [
+        f"{log.relative_to(path)}: {line.strip()}"
+        for log in logs
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines()
+        if any(marker in line for marker in SCENE_FAILURES)
+    ]
+    if failures:
+        raise SystemExit(
+            "the launch entry's scene did not load what it opens; nothing marked.\n"
+            + "\n".join(f"  {failure}" for failure in failures[:10])
+        )
+    print(f"== scene loaded: {len(logs)} log(s) from this launch, no load failure")
 
 
 def finish_without_maven(path, branch):
@@ -160,6 +218,50 @@ def run_named_tests(path, tests):
     print(f"== named tests: {run} run, 0 failed")
 
 
+def require_ticket_record(path, branch):
+    """Refuse a ticket whose record does not say why the change exists, and a bug that does not show
+    its incident fixed.
+
+    Every ticket needs its ``review-summary``, the plain-words account ``ixd review`` opens with. A
+    ticket of kind ``bug`` needs its ``incident`` (what went wrong and where) and an
+    ``incident-check``: the incident's own case re-run with the fix, naming a capture under the
+    worktree's ``tmp/`` (or the ticket's worktree in another repository) that exists.
+
+    :param path: the worktree directory
+    :param branch: its branch, whose upper-cased name is the ticket id
+    """
+    ticket = worktree.ticket_for(branch) or {}
+    ticket_id = ticket.get("id", branch.upper())
+    update = f"generate_board.py update {ticket_id}"
+    if not (ticket.get("review-summary") or "").strip():
+        raise SystemExit(
+            f"{ticket_id} has no review-summary, so the review page cannot say why the change exists; "
+            f'nothing marked. Set it: {update} --review-summary "<what changed, in one sentence; why it '
+            f'is needed, in one>"'
+        )
+    if ticket.get("kind") != "bug" and not (ticket.get("incident") or "").strip():
+        print("== ticket record: review summary present")
+        return
+    if not (ticket.get("incident") or "").strip():
+        raise SystemExit(
+            f"{ticket_id} is a bug with no incident; nothing marked. Find what showed it (the ticket, "
+            f'file and capture) and set it: {update} --incident "..."'
+        )
+    check = (ticket.get("incident-check") or "").strip()
+    places = [path] + [other for other in worktree.ticket_worktrees(branch) if other != path]
+    named = re.findall(r"tmp/[^\s,;:'\")]+", check.replace("\\", "/"))
+    found = [name for name in named if any((place / name.rstrip(".")).is_file() for place in places)]
+    if not check or not found:
+        raise SystemExit(
+            f"{ticket_id} records an incident, and its incident-check does not show the incident's own case re-run "
+            f"with the fix; nothing marked.\n  incident: {ticket['incident']}\n  incident-check: "
+            f"{check or '(none)'}\nRe-run that case (the model, DSL or scene that showed it, with any "
+            f"workaround it carried removed), capture it under tmp/, and say what it shows now: "
+            f'{update} --incident-check "<what was re-run>; <what it shows>; tmp/<capture>.png"'
+        )
+    print(f"== ticket record: review summary present; incident re-run, shown in {', '.join(found)}")
+
+
 def require_no_leftover_diagnostics(path, branch):
     """Refuse when the diff adds debugging scaffolding the ticket's definition of done never names.
 
@@ -204,6 +306,7 @@ def require_reuse_checks(path, branch):
     left = reuse.unchecked(path, ticket)
     if not left:
         print("== reuse checks: every new node and public class has one, each with its own search")
+        require_nodes_used(path, branch, ticket_id)
         return
     listing = "\n".join(f"  {kind} {name}" for name, kind in left)
     raise SystemExit(
@@ -214,6 +317,27 @@ def require_reuse_checks(path, branch):
         f"into it. When none fits, record why:\n  generate_board.py update {ticket_id} "
         f'--add-reuse-check "<name>: searched <queries>; closest <existing>; <why none fits>"\n'
         f"The create-node skill has the method."
+    )
+
+
+def require_nodes_used(path, branch, ticket_id):
+    """Refuse a new node that no ``.dsl`` file the change adds or edits calls.
+
+    :param path: the worktree directory
+    :param branch: its branch, which finds the ticket's worktrees in other repositories
+    :param ticket_id: the ticket, named in the refusal
+    """
+    others = [other for other in worktree.ticket_worktrees(branch) if other != path]
+    unused = reuse.unused_nodes(path, others)
+    if not unused:
+        print("== new nodes: each is called by a .dsl file in the change")
+        return
+    raise SystemExit(
+        f"the diff adds {len(unused)} node(s) that no .dsl file in the change of {ticket_id} calls; "
+        f"nothing marked.\n" + "\n".join(f"  node {node}" for node in unused) + "\nAdd the DSL that "
+        f"uses each one, in this worktree or the ticket's worktree of another repository: the model "
+        f"it was written for, a library group, or a fixture under dsl/fixtures/ that the launch "
+        f"entry opens."
     )
 
 

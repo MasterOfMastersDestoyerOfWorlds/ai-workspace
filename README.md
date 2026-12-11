@@ -114,7 +114,7 @@ uv run black ixd hooks
 | [`ixd wt clusters`](#ixd-wt-clusters) | List the change's hunks grouped by the edit they make, with the rest as unclustered. |
 | [`ixd wt commit`](#ixd-wt-commit) | Make one squashed commit of the whole diff on top of the main branch. |
 | [`ixd wt continue`](#ixd-wt-continue) | After the conflict markers are gone, finish the interrupted sync. |
-| [`ixd wt done`](#ixd-wt-done) | Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW. |
+| [`ixd wt done`](#ixd-wt-done) | Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW. |
 | [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the worktree's .vscode/launch.json, keeping the file's comments. |
 | [`ixd wt launch-list`](#ixd-wt-launch-list) | Print the launch entry names this worktree offers, with their scene arguments. |
 | [`ixd wt new`](#ixd-wt-new) | Create the worktree and branch off the main branch, seed it, and print the agent brief. |
@@ -128,6 +128,8 @@ uv run black ixd hooks
 | [`ixd wt stage-moves`](#ixd-wt-stage-moves) | Uncommit the change, stage its move hunks, and leave every code hunk unstaged for review. |
 | [`ixd wt status`](#ixd-wt-status) | Show the branch, its refs, the changed files, added diagnostics, cited papers, and the last agent note. |
 | [`ixd wt sync`](#ixd-wt-sync) | Rebase the uncommitted change onto the main branch and leave it uncommitted again. |
+| [`ixd wt watertight`](#ixd-wt-watertight) | Build each output of the changed production DSLs headless and refuse any that is not a closed solid. |
+| [`ixd wt watertight-sweep`](#ixd-wt-watertight-sweep) | Count every production DSL's outputs and write a report listing each open one, so the existing assets can be ticketed. |
 
 ## board
 
@@ -191,16 +193,18 @@ differs from what was measured; ``wt perf`` then reuses it instead of running ma
 the worktree and its branch. Mark the branch's ticket DONE, which happens after the removal so
 the ticket CLI's unmerged-worktree guard sees the landed state.
 
-Before the removal, a VS Code window that shows the worktree is switched to the main checkout
-with ``code -r``, so its Java extension stops writing into the directory being deleted; this
-waits until the very end when land itself runs in that window's terminal, which the switch
-would close. ``code -r`` is used only when it will reach that window (the only window, or the
-last active one); otherwise the output says which window to switch. Whatever the extension
-wrote back meanwhile is cleared once more after the rebuild.
+Every VS Code window that shows the worktree is closed and the worktree folder is deleted,
+always (``ixd/editor.py``). Run from a VS Code terminal, which may be that window's own, the
+close would kill land, so land finishes everything else first and hands the close and the
+deletion to a detached process that waits for land to exit; it logs to ``land-cleanup.log``
+beside the event log and records a ``cleaned up`` event with the outcome. Run from anywhere
+else, the windows are closed before the removal. A window with unsaved files asks before it
+closes. Where windows cannot be closed (no Win32 and no Hyprland), the window is switched to the
+main checkout with ``code -r`` instead, when that will reach it.
 
 If git cannot delete the folder because the editor keeps writing into it, the land goes on:
 git's record of the worktree is dropped, and the branch, the DONE mark and the rebuild still
-happen; the folder is cleared at the end.
+happen; the folder is deleted at the end.
 
 Run on a folder git no longer has a worktree for (already landed, but an editor kept writing
 into it, or the shell still sits in the deleted directory), it finishes the cleanup: a branch
@@ -526,19 +530,44 @@ refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 
 ### ixd wt done
 
-Sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
 
 ```
 ixd wt done [WORKTREE_NAME] [--fresh-baseline]
 ```
 
+First the ticket's record: every ticket needs a ``review-summary``; a ticket of kind ``bug``
+needs its ``incident`` (what went wrong and where) and an ``incident-check`` that re-runs the
+incident's own case with the fix and names an existing capture under ``tmp/``
+(``generate_board.py update ID --incident-check``), so a bug is never closed without showing
+that the thing which incited it now works.
+
 Before the build, every node id and public class the diff adds under ``src/main`` must be
 named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
 "<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
 existing node or class was looked for and does not fit, each entry with a search of its own
-(two entries sharing one search text refuse); and no block the diff adds, main or
+(two entries sharing one search text refuse); every node id the diff adds must be called by a
+``.dsl`` file the change adds or edits, here or in the ticket's worktree of another
+repository (the model it was written for, a library group, or a fixture), so no node lands
+unused; and no block the diff adds, main or
 test source, may repeat code the module or the change already has (the edit hook's
 DuplicateBlock report, with no opt-out).
+
+Production meshes must be watertight. A ``.dsl`` the change adds or edits under ``assets/`` or
+``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's cromwell_movie
+worktree when ``done`` runs in the Ixdar one, and the other way round; Ixdar's own DSLs,
+fixtures and demos are not production and are not checked) is built headless, each output
+(the ``final`` node of a built file, else each ``out_<material>``, plus the geometry any
+``export_mesh`` writes) counted by ``ixdar-cli mesh-topology``, and an output with a boundary
+edge or a non-manifold edge is refused, naming the file, the line, the node and the counts.
+An output is exempt only when its DSL marks it open and says why, as a comment on the
+output's line or the comment line directly above it: ``out_flag = transform_geometry(...)  #
+open: a flag is one sheet by design``. A marker with no reason (``# open``), or one word, is
+refused, and every exemption is printed with its reason. It runs in the ticket's Ixdar
+worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a detached
+checkout of master ixd keeps. ``ixd wt watertight`` runs this check alone, on the changed
+DSLs or on ``--file`` paths, and ``ixd wt watertight-sweep`` runs it over every production
+DSL and writes the report of the open ones.
 
 After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
 CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
@@ -626,7 +655,9 @@ the worktree, so work on a cromwell_movie ticket never edits that repository's m
 A ticket naming several repositories gets a worktree in each, all on a branch of the ticket's
 name; the brief lists them all. ``--repo`` overrides the ticket (repeat it for several), and a
 name with no ticket falls back to Ixdar. Every repository is checked before any worktree is
-made, so a missing one leaves nothing behind.
+made, so a missing one leaves nothing behind. When some of a ticket's repositories already have
+its worktree (a ticket that gained a repository), those are kept and only the missing ones are
+made.
 
 The branch takes the ticket's name, which is how `ixd wt done` and `ixd land` find the ticket to
 mark. The virtualenv is created up front so an agent's first command is not a cold install, and
@@ -904,5 +935,65 @@ source. A failed build leaves the sync in place and exits 1.
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--base` | — | stack this worktree on that worktree branch from now on, or the main branch to unstack it |
 | `--carry-base` | off | unstack this worktree onto the main branch with its base's commits in its change |
+
+### ixd wt watertight
+
+Build each output of the changed production DSLs headless and refuse any that is not a closed solid.
+
+```
+ixd wt watertight [WORKTREE_NAME] [--file FILE] [--checkout CHECKOUT]
+```
+
+The same gate ``wt done`` runs right after the diagnostics, duplicate-block and reuse checks and
+before the build: the film's meshes are closed solids, so a ``.dsl`` the ticket adds or edits
+under ``assets/`` or ``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's
+cromwell_movie worktree when this is the Ixdar one, and the other way round) must have no
+output with a boundary edge or a non-manifold edge. Ixdar's own DSLs, fixtures and demos are
+not production and are not checked.
+
+The outputs are the statements named ``out_<material>``, the geometry each ``export_mesh``
+writes and a ``final`` that does not just pass an ``out_`` on; a file with none has its last
+statement. Each is built with ``ixdar-cli mesh-dsl --node`` in a ``mesh-viewer`` scene and
+counted by ``ixdar-cli mesh-topology``; no second counter exists. The scene runs in the
+ticket's Ixdar worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a
+detached checkout of Ixdar's master that ixd creates, builds and keeps.
+
+An output is exempt only when its DSL marks it open and says why, in a comment on the output's
+line or on the comment line directly above it::
+
+    out_flag = transform_geometry(geometry=sheet.geometry)  # open: a flag is one sheet by design
+
+For an ``export_mesh`` the marker may sit on the export line or on the exported node's line.
+``# open`` or ``# open:`` with no reason, or one word, is refused. The output lists every
+exemption with its reason. Refusal names the file, the line, the node and the counts.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| WORKTREE_NAME | — | worktree path or bare name whose changed DSLs are checked, defaulting to the one holding the current directory |
+| `--file` | — | a ``.dsl`` file to check instead of the worktree's changed ones, whether or not it is production (repeatable) |
+| `--checkout` | — | the Ixdar checkout to run the scene in instead of the ticket's worktree or the master slot |
+
+### ixd wt watertight-sweep
+
+Count every production DSL's outputs and write a report listing each open one, so the existing assets can be ticketed.
+
+```
+ixd wt watertight-sweep [--root ROOT] [--report REPORT] [--checkout CHECKOUT]
+```
+
+The check ``wt done`` runs on a ticket's changed DSLs, run over all of them: every ``.dsl``
+under ``assets/`` and ``dsl/`` of the cromwell_movie repository (its main checkout unless
+``--root`` names others, such as a ticket's worktree). Outputs, markers and counting are
+``wt watertight``'s. The report is Markdown, written to ``reports/watertight-sweep.md`` here
+unless ``--report`` says otherwise: the totals, a table of every open output (file, line, node,
+boundary and non-manifold edges), every output marked open with its reason, every refused
+marker without a reason, and every output that could not be built. The exit code is 1 when any
+output is open without a marker.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| `--root` | — | a cromwell_movie checkout or worktree to sweep (repeatable), default the main checkout |
+| `--report` | — | where to write the Markdown report |
+| `--checkout` | — | the Ixdar checkout to run the scene in instead of the master slot |
 
 <!-- END-GENERATED: ixd -->

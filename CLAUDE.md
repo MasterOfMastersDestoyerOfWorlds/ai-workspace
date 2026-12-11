@@ -69,6 +69,13 @@ worktree's `tmp/` and is named in the report, so the evidence stays visible afte
 code is gone. What still comes to the user: choosing between approaches once the evidence is in,
 and anything the permission check refused.
 
+## Downloads
+
+Anything from Wikimedia Commons (`commons.wikimedia.org`, `upload.wikimedia.org`) may be
+downloaded without asking first. Record each file's name, source URL, author, year and licence
+beside it (e.g. a `SOURCES.md` in the folder it lands in) and name the downloads in the report.
+Downloads from anywhere else still need the user's yes.
+
 ## CLAUDE.md files
 
 Never edit any `CLAUDE.md` (this one, Ixdar's, or any other repo's) unless the user asks for that
@@ -122,9 +129,12 @@ distance from master, its published and archived refs, changed files, added diag
 last note of the agent that worked there — this is what a relaunch reads instead of a hand-written
 brief), `wt sync <ticket>` (rebase that diff onto the current master and leave it uncommitted
 again), `wt launch-add <ticket> --scene <id>` (write the launch.json entry as JSONC, comments
-intact) and `wt done <ticket>` (sync, refuse debugging scaffolding the ticket's definition of done
+intact) and `wt done <ticket>` (sync, refuse a ticket with no `review-summary` and a bug whose
+`incident-check` does not name a capture of the incident's own case re-run with the fix, refuse
+debugging scaffolding the ticket's definition of done
 does not name — log lines, public counters, describe/dump helpers, sample limits, `*Probe.java`
-files, found by `ixd/diagnostics.py` — build, refuse when `ixdar-cli gen-docs --check` reports a
+files, found by `ixd/diagnostics.py` — refuse a node id the diff adds that no `.dsl` file in the
+change calls, here or in the ticket's worktree of another repository, build, refuse when `ixdar-cli gen-docs --check` reports a
 generated doc stale (Ixdar's CLAUDE.md command list, the CLI README and the dsl-modelling skill
 are written from the code), run the ticket's `verify-tests` when it names any
 (Maven `-Dtest` selectors set with `generate_board.py update ID --add-verify-test`; a selector
@@ -165,8 +175,18 @@ nested `Ixdar/ixdar-tickets` submodule is dead; do not use it.
   is about (the model, the bug, the feature) every time, with the id only as a label beside it.
 - Mutate tickets only through `uv run python generate_board.py create|update|mark`, never by
   hand-editing JSON. If the CLI lacks an option, extend the script first.
+- Every note the user gives about a ticket's work (a correction, a decision, a reference, a
+  verdict on a result) goes onto that ticket at once, word for word, with `--add-user-message`,
+  and into its description or definition of done when it changes the work. Before asking the user
+  anything about a ticket, read its user messages and recalled messages: the user must never have
+  to repeat a note.
 - `create` and `update` support `--blocked-by` / `--blocks` (reciprocal), `--unknown`,
   `--related-file`, repeatable `--subsystem`, and `--add-changes`.
+- Every ticket has a kind: `create` needs `--kind bug` or `--kind feature`. A bug needs
+  `--incident`: what went wrong and where, naming the ticket, file and capture that showed it.
+  Its fix is shown with `update ID --incident-check "<what was re-run>; <what it shows>;
+  tmp/<capture>.png"`, the incident's own case re-run with any workaround removed; `ixd review`
+  shows both at the top of a bug.
 - Check the VIEW, PATCH, MESH and VOYAGE epics for overlap before creating mesh or viewer tickets.
 - States: TODO, IN_PROGRESS, REVIEW, DONE, PINNED, ARCHIVED (closed without landing, by
   `ixd wt archive`; the ticket files under `done/` next to DONE). When an agent's work is verified and waiting

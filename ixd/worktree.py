@@ -592,6 +592,31 @@ def remove_leftovers(worktree):
     print(f"== removed the leftover directory ({', '.join(leftovers)})")
 
 
+def remove_worktree_record(main_checkout, path):
+    """Remove the worktree from git, tolerating a folder an editor keeps writing into.
+
+    An editor showing the worktree (the VS Code Java extension writing ``target-ide/``) makes git
+    remove the tracked files and its own record, then fail on the final directory removal with
+    "Directory not empty". The caller clears that folder at its end; the branch deletion and the
+    ticket mark must not be skipped over it. Only a worktree git still lists is a failure.
+
+    :param main_checkout: the repository's main checkout
+    :param path: the worktree directory
+    """
+    removal = subprocess.run(
+        ["git", "-C", str(main_checkout), "worktree", "remove", "--force", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    if removal.returncode == 0:
+        return
+    git(main_checkout, "worktree", "prune")
+    listing = git(main_checkout, "worktree", "list", "--porcelain").splitlines()
+    if f"worktree {path}" in listing:
+        raise SystemExit(f"git worktree remove failed and git still lists {path}:\n{removal.stderr.strip()}")
+    print("== git dropped the worktree but not its folder (an editor is writing into it); cleared at the end")
+
+
 def ticket_path_for(branch):
     """Path of the ticket JSON named like the branch, under the live ticket store, or None."""
     ticket_id = branch.upper()
@@ -829,6 +854,25 @@ def module_holding(worktree, relative):
     return None
 
 
+def model_property(worktree, working, prop):
+    """An ``ixdar.model=<path>`` property whose path the scene will find, or the property unchanged.
+
+    The scene runs in the ``working`` module, so a path written relative to the checkout root
+    (``ixdar-app/src/...``) would be read as ``ixdar-app/ixdar-app/src/...``; such a path is
+    anchored at ``${workspaceFolder}``. A relative path found from neither place is refused.
+    """
+    key, _, value = prop.partition("=")
+    if key != "ixdar.model" or not value or "${" in value or Path(value).is_absolute():
+        return prop
+    if (worktree / working / value).exists():
+        return prop
+    if (worktree / value).exists():
+        return f"{key}=${{workspaceFolder}}/{value}"
+    raise SystemExit(
+        f"--property {prop!r}: {value} exists neither under {worktree / working} nor under {worktree}"
+    )
+
+
 def launch_entry(worktree, name, scene, properties, heap=""):
     """A java launch configuration running one scene id, with each ``k=v`` property as ``-Dk=v``.
 
@@ -841,12 +885,12 @@ def launch_entry(worktree, name, scene, properties, heap=""):
         if not re.fullmatch(r"\d+[kKmMgG]?", heap):
             raise SystemExit(f"--heap {heap!r} is not a JVM size such as 14g")
         vm_args += f" -Xmx{heap}"
+    project = module_holding(worktree, LAUNCH_MAIN_SOURCE) or LEGACY_APP_MODULE
+    working = module_holding(worktree, SCENE_RESOURCES) or LEGACY_APP_MODULE
     for prop in properties:
         if "=" not in prop:
             raise SystemExit(f"--property {prop!r} is not key=value")
-        vm_args += f" -D{prop}"
-    project = module_holding(worktree, LAUNCH_MAIN_SOURCE) or LEGACY_APP_MODULE
-    working = module_holding(worktree, SCENE_RESOURCES) or LEGACY_APP_MODULE
+        vm_args += f" -D{model_property(worktree, working, prop)}"
     return {
         "type": "java",
         "name": name,
@@ -1003,11 +1047,14 @@ def brief_text(worktree, branch, main_branch):
         f"  ixd wt sync {branch}        replay your diff onto the current {main_branch} (run it first, and for newer {main_branch})",
         f"  ixd wt launch-add {branch} --scene <id> [--property k=v]   the .vscode/launch.json entry for the user's F5",
         f"  ixd wt perf {branch}        time the ticket's perf-benchmarks against {main_branch}; refuses a regression",
-        f"  ixd wt done {branch}        sync, refuse leftover diagnostics, unchecked new nodes and duplicate blocks, build, time the benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
+        f"  ixd wt done {branch}        sync, refuse a missing summary or an unshown incident fix, leftover diagnostics, unchecked or unused new nodes and duplicate blocks, a production mesh that is not watertight, build, time the benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
         'reuse:    before writing a node or class, search by need: uv run ixdar-cli nodes --like "<what it must do>"; extend',
         "          the closest one. Each new node id or public class needs generate_board.py update ID --add-reuse-check",
         '          "<name>: searched <queries>; closest <existing>; <why none fits>" (the create-node skill)',
         "duplicates: a block repeating existing code (the edit hook's DuplicateBlock) refuses `wt done`; call or extract",
+        "watertight: every output of a cromwell_movie .dsl under assets/ or dsl/ that you add or edit must be a closed solid",
+        "          (`ixd wt watertight` counts it with mesh-topology); a sheet that is open by design is marked on its",
+        "          output's line, `# open: <reason>`, and a marker with no reason refuses `wt done`",
         "perf:    a diff touching src/main needs perf-benchmarks: generate_board.py update ID --add-perf-benchmark <Selector>",
         "diagnostics: log lines, public counters, describe/dump methods, SAMPLE_LIMITs and *Probe.java do not land",
         "          unless the ticket's definition of done names them; `wt status` lists the ones in your diff",
@@ -1024,7 +1071,12 @@ def brief_text(worktree, branch, main_branch):
         "summary:  before `wt done`, write what changed (one sentence, the class a reader knows) and why it is",
         "          needed (one sentence), at most 50 words, no method lists, counts, measurements or decisions, to",
         f"          tmp/{branch}-summary.txt and set it: generate_board.py update {ticket_id} --review-summary",
-        f"          @{worktree}/tmp/{branch}-summary.txt (it refuses a longer one); `ixd review` shows it first",
+        f"          @{worktree}/tmp/{branch}-summary.txt (it refuses a longer one); `ixd review` shows it first;",
+        "          `wt done` refuses a ticket without one",
+        "bug:      a ticket of kind bug names its incident (what went wrong, where, its capture). Fix the cause,",
+        "          then re-run that same case (the model or DSL that showed it, its workaround removed), capture",
+        f'          it under tmp/ and set generate_board.py update {ticket_id} --incident-check "<what was re-run>;',
+        '          <what it shows now>; tmp/<capture>.png"; `wt done` refuses a bug without it',
         f"measure:  every before/after number you record goes in tmp/{branch}-measurements.json, which `ixd review`",
         '          renders: {"measurements": [{"suite", "item", "metric", "unit", "before", "after",',
         '          "lower_is_better": true|false|null, "note"}], "tests": {"command", "run", "failed"}}',

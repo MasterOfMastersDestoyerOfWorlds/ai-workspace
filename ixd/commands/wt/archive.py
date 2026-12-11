@@ -7,7 +7,7 @@ call. Every spelling is on the Claude permission deny list.
 import datetime
 from typing import Annotated
 
-from ... import events, worktree
+from ... import editor, events, worktree
 from ...registry import CliOption, cli_command
 
 TAG_PREFIX = "archive/"
@@ -74,9 +74,10 @@ def archive(
         print(f"== kept worktree {path} and branch {branch}")
     else:
         print(f"== remove worktree {path} and branch {branch}")
-        worktree.git(main_checkout, "worktree", "remove", "--force", str(path))
+        editor.close_and_remove(path, main_checkout, remove=False)
+        worktree.remove_worktree_record(main_checkout, path)
         worktree.git(main_checkout, "branch", "-D", branch)
-        worktree.remove_leftovers(path)
+        editor.remove_folder(path)
 
     remaining = worktree.ticket_worktrees(branch, exclude=path)
     if remaining and not no_mark:

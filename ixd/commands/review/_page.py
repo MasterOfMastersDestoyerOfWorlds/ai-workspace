@@ -25,6 +25,7 @@ ABSOLUTE_PATH = re.compile(r"^(/|~/)")
 PLAN_PHASE = re.compile(r"\b(?:repo plan )?phase \d[\w.]*(?:, merge [\w.]+)?", re.IGNORECASE)
 RULINGS = re.compile(r"^\s*(?:rulings?\b|.*\(user ruling\))", re.IGNORECASE)
 MEASUREMENTS_NAME = "{ticket}-measurements.json"
+MODELS_PAGE = "http://localhost:8766/site/models.html"
 SCREENSHOT_LIMIT = 60
 READ_FIRST_COUNT = 6
 MECHANICAL_LABELS = {"renamed": "moved", "modified": "imports/comments only", "added": "new"}
@@ -101,7 +102,8 @@ def e(value):
 
 def vscode_link(path, line=None):
     """The ``vscode://file`` URL that opens a file or folder in VS Code, at a line when given."""
-    url = "vscode://file" + Path(path).expanduser().absolute().as_posix()
+    # A Windows path's posix form starts at the drive (C:/...), which still needs the slash.
+    url = "vscode://file/" + Path(path).expanduser().absolute().as_posix().lstrip("/")
     return f"{url}:{line}" if line else url
 
 
@@ -212,6 +214,32 @@ def stack_of(ticket_id, repo):
     return base, sorted(above)
 
 
+def incident_block(ticket):
+    """For a bug, or any ticket that records what incited it: that incident, and whether that same
+    case was re-run with the change; else nothing."""
+    if ticket.get("kind") != "bug" and not (ticket.get("incident") or "").strip():
+        return ""
+    ticket_id = e(ticket.get("id", "ID"))
+    incident = (ticket.get("incident") or "").strip()
+    check = (ticket.get("incident-check") or "").strip()
+    happened = (
+        paragraphs(incident)
+        if incident
+        else f"<p>Not recorded. Set it with <code>generate_board.py update {ticket_id} --incident</code>.</p>"
+    )
+    fixed = (
+        paragraphs(check)
+        if check
+        else "<p><b>Not shown.</b> Nobody has re-run the incident's case with the fix; "
+        f"<code>ixd wt done</code> refuses until <code>--incident-check</code> names its capture.</p>"
+    )
+    style = "summary" if incident and check else "alert"
+    return (
+        f'<section class="{style}"><h2>What incited it</h2>{happened}'
+        f"<h2>Is the incident fixed?</h2>{fixed}</section>"
+    )
+
+
 def context_section(ticket, repo):
     """The plain-words summary, then where the ticket sits: plan phase, stack, links, rulings."""
     summary = (ticket.get("review-summary") or "").strip()
@@ -225,6 +253,7 @@ def context_section(ticket, repo):
             f"<code>generate_board.py update {e(ticket.get('id', 'ID'))} --review-summary @FILE</code>."
             "</p></section>"
         )
+    body += incident_block(ticket)
     description = ticket.get("description", "")
     rows = []
     phase = PLAN_PHASE.search(description)
@@ -619,6 +648,11 @@ def render(ticket, ticket_path, worktree_path):
             f'<a class="button" href="{e(vscode_link(worktree_path))}">Open worktree in VS Code</a>'
         )
     buttons.append(f'<a class="button secondary" href="{e(vscode_link(ticket_path))}">Open ticket JSON</a>')
+    if ticket.get("model"):
+        model_url = f"{MODELS_PAGE}#{ticket['model']}"
+        buttons.append(
+            f'<a class="button secondary" href="{e(model_url)}">Model row: {e(ticket["model"])}</a>'
+        )
     repo = worktree_path or wt.CODE_ROOT / (next(iter(wt.ticket_repos(ticket)), "Ixdar"))
     body = [
         f'<header><div class="id">{e(ticket_id)}</div><h1>{e(ticket.get("title", ticket_id))}</h1>'

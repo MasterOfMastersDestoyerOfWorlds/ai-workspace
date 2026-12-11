@@ -48,8 +48,14 @@ segmenter only when both hold:
   per-part edit). A mesh that is only rendered, sculpted against or replaced does not;
 - the mesh is worth cutting: the parts the task names are present and readable in the capture,
   not a blob, a fused clump or a broken scan.
+- the mesh is anatomically correct for its subject. A generated mesh (Trellis, a DSL build) is not
+  segmented until the user approves it, or until the four-view capture plainly shows a plausible,
+  correct animal: every part the subject has is there and is the right kind of part (a bird has a
+  beak, eyes, wings with a bird's wing bones and feet with a bird's toes, not human hands), and
+  nothing is duplicated or fused. When in doubt, it is not approved: stop and ask. The base-model
+  skill has the full criteria and the separate judge.
 
-When either fails, stop and tell the user what the capture shows, with its path; do not segment.
+When any fails, stop and tell the user what the capture shows, with its path; do not segment.
 
 ## How a segmentation is built
 

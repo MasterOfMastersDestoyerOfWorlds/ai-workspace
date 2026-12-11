@@ -102,6 +102,41 @@ def repeated_searches(ticket):
     return sorted(sorted(names) for names in by_search.values() if len(names) > 1)
 
 
+def changed_dsl_files(path):
+    """The ``.dsl`` files the worktree's diff adds or modifies, as paths.
+
+    :param path: the worktree directory
+    :return: existing files, tracked changes and untracked ones
+    """
+    names = set(git(path, "diff", "--name-only", "HEAD", "--", "*.dsl"))
+    names |= set(git(path, "ls-files", "--others", "--exclude-standard", "--", "*.dsl"))
+    return sorted(path / name for name in names if (path / name).is_file())
+
+
+def unused_nodes(path, others=()):
+    """The node ids the diff adds that no ``.dsl`` file in the change calls.
+
+    A node nobody's DSL uses is a node nobody has shown working on a subject; the change that adds
+    it carries a DSL (a fixture, a library group, a model) that calls it. A call is ``<id>(`` on a
+    line that is not a comment. The DSL may sit in the ticket's worktree of another repository
+    (an Ixdar node used by a cromwell_movie model).
+
+    :param path: the worktree directory
+    :param others: the ticket's worktrees in its other repositories
+    :return: sorted node ids with no calling DSL
+    """
+    nodes = [name for name, kind in added_names(path).items() if kind == "node"]
+    if not nodes:
+        return []
+    code = []
+    for where in (path, *others):
+        for dsl in changed_dsl_files(where):
+            lines = dsl.read_text(encoding="utf-8", errors="replace").splitlines()
+            code.extend(line.split("#", 1)[0] for line in lines)
+    text = "\n".join(code)
+    return sorted(node for node in nodes if not re.search(rf"\b{re.escape(node)}\s*\(", text))
+
+
 def duplicate_blocks(path):
     """The DuplicateBlock reports for the lines the worktree's diff adds, main and test sources.
 

@@ -22,7 +22,9 @@ def new(
     A ticket naming several repositories gets a worktree in each, all on a branch of the ticket's
     name; the brief lists them all. ``--repo`` overrides the ticket (repeat it for several), and a
     name with no ticket falls back to Ixdar. Every repository is checked before any worktree is
-    made, so a missing one leaves nothing behind.
+    made, so a missing one leaves nothing behind. When some of a ticket's repositories already have
+    its worktree (a ticket that gained a repository), those are kept and only the missing ones are
+    made.
 
     The branch takes the ticket's name, which is how `ixd wt done` and `ixd land` find the ticket to
     mark. The virtualenv is created up front so an agent's first command is not a cold install, and
@@ -51,11 +53,29 @@ def new(
         raise SystemExit(f"{ticket!r} is not a usable worktree name (use letters, digits, - . _)")
     repos = list(repo) or worktree.ticket_repos(worktree.ticket_for(name)) or [DEFAULT_REPO]
     repositories = [worktree.CODE_ROOT / one for one in dict.fromkeys(repos)]
+    present = [one for one in repositories if has_worktree(one, name)]
+    if present and len(present) < len(repositories):
+        for one in present:
+            print(f"kept:     {one / '.claude' / 'worktrees' / name} (already there)")
+        repositories = [one for one in repositories if one not in present]
     for repository in repositories:
         check_free(repository, name)
     for repository in repositories:
         create(repository, name, base)
     return 0
+
+
+def has_worktree(repository, name):
+    """Whether the repository already has this ticket's worktree, on the ticket's branch.
+
+    :param repository: the repository's main checkout
+    :param name: the worktree and branch name
+    :return: True when ``.claude/worktrees/<name>`` exists and is checked out on branch ``name``
+    """
+    path = repository / ".claude" / "worktrees" / name
+    if not path.exists():
+        return False
+    return worktree.git(path, "branch", "--show-current", check=False).strip() == name
 
 
 def check_free(repository, name):

@@ -15,6 +15,21 @@ torus beside `torus` because the brief named the node to write and the search de
 guessing its name. `ixd wt done` now refuses both failure modes. This skill is how to pass it
 honestly.
 
+## What counts as a missing node
+
+A missing node is a missing **general capability**: an operation no composition of existing nodes
+can do on any subject. A specific version of a capability is not a missing node. A blend toward a
+fitted shape, piping along a hem, a seam between two panels, a course of stones, a gem cut and a
+hair clump are all specific versions. Each is a composition of nodes. Build it as a `def ... end`
+group and add it to the DSL library at `ixdar-app/src/main/resources/dsl/lib/`, where `gems.dsl`,
+`hair.dsl`, `feathers.dsl` and `masonry.dsl` show the form. Agents are free to add to the
+library, and should, so the next subject reuses the group instead of asking for a node. A new
+library file for a new subject (`cloth.dsl`) is the normal outcome.
+
+Report a node as missing only when both of these hold:
+- the composition you ran fails, with the error or a capture of the wrong geometry;
+- the failure is in a general operation you can name without the subject's noun.
+
 ## Briefing an agent: state the need, not the node
 
 A brief says what the geometry must do, never which node to write. "The gem needs a faceted
@@ -57,6 +72,15 @@ the name is a guess and the search below decides.
       candidate's.
    A node that is broken is fixed (in this ticket when it is in scope, else a ticket of its own),
    never routed around with a parallel node.
+
+   **Prove the composition fails before calling a node missing.** This holds for a gap list in a
+   plan or a report as much as for code. Write the DSL composition of existing nodes you tried,
+   run it, and show where it falls short: the error, or a capture of the wrong geometry. Without
+   that, there is no gap to report. Before writing a composition off, check the forms people
+   miss: a field can read another geometry (`input_position(geometry=other)`), and fields take
+   arithmetic, so a blend toward another shape is a `set_position` offset multiplied by a weight.
+   A boundary taken before a later step (`mesh_to_curve(BOUNDARY)` before `solidify_mesh`) is
+   still there to use. Welding is `merge_by_distance` or a bridge.
 5. **Record the search on the ticket before writing the code**, one entry per new node id and
    per new public class (a new node's own class is covered by its id):
 
@@ -81,6 +105,9 @@ the name is a guess and the search below decides.
 
 - A node id or public class under `src/main` that the diff adds and no reuse check names.
 - Reuse checks whose search text repeats another entry's.
+- A node id the diff adds that no `.dsl` file in the change calls. Ship the DSL that uses it (the
+  model it was written for, a library group, or a fixture the launch entry opens), in this
+  worktree or the ticket's worktree of another repository.
 - Any block the diff adds, main or test source, that repeats code the module or the change already
   has. There is no opt-out. A report that is wrong (two blocks that only look alike) is a bug in
   `hooks/method_index.py`: say so in the report and file a ticket, never reword the code to dodge
