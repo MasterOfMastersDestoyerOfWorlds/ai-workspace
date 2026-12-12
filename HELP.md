@@ -11,6 +11,8 @@ positional arguments:
   command
     board     Regenerate BOARD.md from the ticket store and open it in the
               browser as a page.
+    compare   Write tmp/<ID>-compare-<n>.png for a film ticket: each reference
+              on the left, the part's render on the right.
     docs      Write the command reference into README.md and HELP.md from the
               docstrings.
     land      Merge a worktree's change into the main branch and clean up
@@ -24,8 +26,8 @@ positional arguments:
     ssh       setup
     stats     Print wall time by activity, thinking pauses, slow calls, errors
               and repeated command shapes.
-    wt        abort, archive, clusters, commit, continue, done, launch-add,
-              launch-list, new, perf, reset, restore, snapshots, stage-
+    wt        abort, archive, clusters, commit, continue, done, gates, launch-
+              add, launch-list, new, perf, reset, restore, snapshots, stage-
               checkpoint, stage-cluster, stage-like, stage-moves, status,
               sync, watertight, watertight-sweep
 
@@ -47,6 +49,33 @@ use, and the view switches to it.
 options:
   -h, --help   show this help message and exit
   --page-only  write the page and print its path; open no browser
+```
+## ixd compare
+```
+usage: ixd compare [-h] [--part PART] ticket
+
+Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
+
+The ticket's references are the images named on ``references:`` lines of its definition of done
+(``generate_board.py update ID --append-definition-of-done "references: assets/refs/a.jpg,
+assets/refs/b.png"``), every file its change adds under a ``refs/`` or ``reference/`` folder,
+and the ``concept.png`` of a Trellis part. The render is the part's ``preview.png`` (three
+views); the two are scaled to one height and captioned with their file names, one image per
+reference, in the ticket's cromwell_movie worktree. No pose matching is attempted: it puts the
+two pictures next to each other so the first look the user takes is already on the page.
+
+``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) and no
+comparison image newer than ``source.glb``; ``ixd review`` shows these images first, with
+``concept.png`` beside the mesh it produced. Needs Pillow (``uv tool install --editable .
+--reinstall`` after pulling).
+
+positional arguments:
+  ticket       the ticket or worktree name, such as ``dsl-79``
+
+options:
+  -h, --help   show this help message and exit
+  --part PART  the part whose preview is the render, defaulting to the first
+               part the change touches
 ```
 ## ixd docs
 ```
@@ -183,7 +212,12 @@ usage: ixd review [-h] [--no-editor] [--page-only] [ticket]
 
 Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
-The page answers why, what, where and how fast before any diff is opened, in this order:
+The page answers why, what, where and how fast before any diff is opened, in this order. For a
+film ticket the first section is the reference comparison: the ``ixd compare`` images (reference
+beside render) and each Trellis part's ``concept.png`` beside the mesh it produced. When any
+link on the page does not resolve (a file that is gone, a film-site route that does not answer)
+an alert listing them comes first of all, and ``ixd review`` prints the REVIEW list's problems
+(a ticket in the store but not in the menu, in REVIEW with no worktree or an empty diff):
 
 - Open decisions: the ticket's unresolved ``unknowns``, in a highlighted box.
 - What the user asked: the ticket's ``user-messages``, the user's own words that asked for it,
@@ -344,9 +378,9 @@ options:
 ```
 usage: ixd wt [-h] subcommand ...
 
-wt: abort, archive, clusters, commit, continue, done, launch-add, launch-list,
-new, perf, reset, restore, snapshots, stage-checkpoint, stage-cluster, stage-
-like, stage-moves, status, sync, watertight, watertight-sweep
+wt: abort, archive, clusters, commit, continue, done, gates, launch-add,
+launch-list, new, perf, reset, restore, snapshots, stage-checkpoint, stage-
+cluster, stage-like, stage-moves, status, sync, watertight, watertight-sweep
 
 positional arguments:
   subcommand
@@ -366,6 +400,8 @@ positional arguments:
                       check generated docs, run the named tests, time the
                       benchmarks, run the launch entry, check tmp/, mark
                       REVIEW.
+    gates             Run the deterministic review gates of ``wt done`` on a
+                      worktree, without syncing, building or marking it.
     launch-add        Add one entry to the worktree's .vscode/launch.json,
                       keeping the file's comments.
     launch-list       Print the launch entry names this worktree offers, with
@@ -596,6 +632,16 @@ regression the definition of done does not accept with ``Accepts perf regression
 ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
 changed since), and runs fresh only when none does.
 
+Right after the watertight count come the review gates for a film ticket (``ixd wt gates`` runs
+them alone): the ``expect:`` acceptance sheet read against each built output's ``mesh-topology``
+(components, outward normals by signed volume, stray tiny components, aspect, label presence
+and share; an ``assets/`` DSL with no sheet is refused), the film part contract (PARTS.md's
+files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
+prompt, ``SOURCES.md`` rows, a launch entry ``<ID>: ...`` opening an existing ``.dsl``), a
+reference beside the render (``ixd compare``), no render that appeared in a main Ixdar or
+cromwell_movie checkout since the oldest open worktree began, and the ticket's row on the film
+site's models page. Their refusals are listed together.
+
 In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
 apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
 passes there) and a tmp/ that holds at least one file, the evidence the change works (a
@@ -615,6 +661,31 @@ options:
   -h, --help        show this help message and exit
   --fresh-baseline  run master's side of the benchmarks again, ignoring the
                     recorded baselines
+```
+### ixd wt gates
+```
+usage: ixd wt gates [-h] [--skip-build] [worktree_name]
+
+Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it.
+
+The gates ``wt done`` runs for a film ticket after the watertight count, in this order: the
+acceptance sheet (``expect:`` lines of the definition of done or ``dsl/plans/<object>.md``, read
+against the ``mesh-topology`` of each output just built), the film part contract (the part's
+files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
+prompt, ``SOURCES.md`` rows for added references, a launch entry named ``<ID>: ...`` that opens
+an existing ``.dsl``), the reference comparison (``ixd compare``), the main-checkout guard (no
+render or export that appeared in the main Ixdar or cromwell_movie checkout since the oldest open
+worktree began) and the film site's models row. Each refuses with the file and the rule. Use it
+to see what ``wt done`` will say without moving a worktree that is already in REVIEW.
+
+positional arguments:
+  worktree_name  worktree path or bare name, defaulting to the one holding the
+                 current directory
+
+options:
+  -h, --help     show this help message and exit
+  --skip-build   do not build the outputs headless; the acceptance sheet is
+                 then not read
 ```
 ### ixd wt launch-add
 ```

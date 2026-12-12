@@ -8,9 +8,11 @@ from pathlib import Path
 from typing import Annotated
 
 from ... import editor, worktree
+from ... import review_integrity as integrity
 from . import _desktop as desktop
 from . import _menu as menu
 from . import _page as review_page
+from . import _top as top
 from ...registry import CliOption, cli_command
 
 DESCRIPTION_WIDTH = 160
@@ -214,7 +216,12 @@ def review(
 ) -> int:
     """Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
-    The page answers why, what, where and how fast before any diff is opened, in this order:
+    The page answers why, what, where and how fast before any diff is opened, in this order. For a
+    film ticket the first section is the reference comparison: the ``ixd compare`` images (reference
+    beside render) and each Trellis part's ``concept.png`` beside the mesh it produced. When any
+    link on the page does not resolve (a file that is gone, a film-site route that does not answer)
+    an alert listing them comes first of all, and ``ixd review`` prints the REVIEW list's problems
+    (a ticket in the store but not in the menu, in REVIEW with no worktree or an empty diff):
 
     - Open decisions: the ticket's unresolved ``unknowns``, in a highlighted box.
     - What the user asked: the ticket's ``user-messages``, the user's own words that asked for it,
@@ -292,10 +299,11 @@ def review(
         )
     page = review_page.page_path(ticket_id)
     page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(review_page.render(data, ticket_path, path), encoding="utf-8")
+    page.write_text(top.with_link_report(review_page.render(data, ticket_path, path), page), encoding="utf-8")
     print(f"== page: {page}")
     if page_only:
         return 0
+    integrity.print_problems()
     if path is None:
         print(f"== VS Code: {ticket_id} has no worktree")
     if desktop.available():

@@ -100,6 +100,7 @@ class Finding:
     vertices: int = 0
     faces: int = 0
     detail: str = ""
+    report: dict = field(default_factory=dict)
 
     @property
     def refused(self):
@@ -427,6 +428,7 @@ class Scene:
             finding.detail = f"mesh-topology gave no edge counts: {text.strip()[-400:]}"
             return finding
         finding.boundary_edges, finding.non_manifold_edges = counts
+        finding.report = report
         return judge(finding)
 
 
@@ -637,20 +639,21 @@ def require_watertight(path, branch):
 
     :param path: the worktree directory
     :param branch: its branch
+    :return: the Findings, each carrying the ``mesh-topology`` report the acceptance sheet reads
     """
     files = changed_production_files(path, branch)
     if not files:
         print(
             f"== watertight: no .dsl under {PRODUCTION_REPO}/{'|'.join(PRODUCTION_ROOTS)} in the change, nothing to count"
         )
-        return
+        return []
     waiver = ((worktree.ticket_for(branch) or {}).get("not-watertight") or "").strip()
     if waiver:
         print(
             f"== watertight: SKIPPED for {len(files)} production DSL(s): the user marked this ticket "
             f"not watertight: {waiver}"
         )
-        return
+        return []
     print(
         f"== watertight: {len(files)} production DSL(s) in the change; counting each output with mesh-topology"
     )
@@ -665,6 +668,7 @@ def require_watertight(path, branch):
             f"for an output that is a sheet by design (cloth, a hair card, a flag), mark its line "
             f"`# open: <reason>` in the DSL."
         )
+    return findings
 
 
 def sweep_report(roots, files, findings):

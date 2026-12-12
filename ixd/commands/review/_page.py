@@ -19,6 +19,7 @@ from pathlib import Path
 
 from ... import worktree as wt
 from . import _changes as changes
+from . import _top as top
 
 NUMBERED_ITEM = re.compile(r"(?:^|\s)\d+\.\s+")
 ABSOLUTE_PATH = re.compile(r"^(/|~/)")
@@ -701,6 +702,7 @@ def render(ticket, ticket_path, worktree_path):
     body = [
         f'<header><div class="id">{e(ticket_id)}</div><h1>{e(ticket.get("title", ticket_id))}</h1>'
         f'<div class="meta">{"".join(badges)}</div><div class="buttons">{"".join(buttons)}</div></header>',
+        *top.top_sections(ticket_id),
         open_decisions(ticket),
         section(
             "What the user asked",

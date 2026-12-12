@@ -1075,6 +1075,8 @@ def brief_text(worktree, branch, main_branch):
         "watertight: every output of a cromwell_movie .dsl under assets/ or dsl/ that you add or edit must be a closed solid",
         "          (`ixd wt watertight` counts it with mesh-topology); a sheet that is open by design is marked on its",
         "          output's line, `# open: <reason>`, and a marker with no reason refuses `wt done`",
+        "film:    a film part keeps PARTS.md's files, an `expect:` sheet (DoD or dsl/plans), a reference beside its render",
+        "          (`ixd compare`), a launch entry `<ID>: ...`, and nothing in a main checkout; `ixd wt gates` shows what `wt done` will say",
         "perf:    a diff touching src/main needs perf-benchmarks: generate_board.py update ID --add-perf-benchmark <Selector>",
         "diagnostics: log lines, public counters, describe/dump methods, SAMPLE_LIMITs and *Probe.java do not land",
         "          unless the ticket's definition of done names them; `wt status` lists the ones in your diff",

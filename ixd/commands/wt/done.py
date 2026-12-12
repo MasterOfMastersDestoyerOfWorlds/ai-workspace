@@ -8,7 +8,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, perf, reuse, watertight, webbuild, worktree
+from ... import diagnostics, perf, review_gates, reuse, watertight, webbuild, worktree
 from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
@@ -84,6 +84,16 @@ def done(
     ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
     changed since), and runs fresh only when none does.
 
+    Right after the watertight count come the review gates for a film ticket (``ixd wt gates`` runs
+    them alone): the ``expect:`` acceptance sheet read against each built output's ``mesh-topology``
+    (components, outward normals by signed volume, stray tiny components, aspect, label presence
+    and share; an ``assets/`` DSL with no sheet is refused), the film part contract (PARTS.md's
+    files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
+    prompt, ``SOURCES.md`` rows, a launch entry ``<ID>: ...`` opening an existing ``.dsl``), a
+    reference beside the render (``ixd compare``), no render that appeared in a main Ixdar or
+    cromwell_movie checkout since the oldest open worktree began, and the ticket's row on the film
+    site's models page. Their refusals are listed together.
+
     In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
     apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
     passes there) and a tmp/ that holds at least one file, the evidence the change works (a
@@ -109,7 +119,7 @@ def done(
     require_no_leftover_diagnostics(path, branch)
     require_reuse_checks(path, branch)
     require_no_duplicate_blocks(path)
-    watertight.require_watertight(path, branch)
+    review_gates.require_review_gates(path, branch, watertight.require_watertight(path, branch))
     if not (path / "pom.xml").exists():
         return finish_without_maven(path, branch)
     build(path)

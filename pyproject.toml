@@ -5,6 +5,7 @@ description = "Worktree helpers: wt (agents, safe) and land (user only, merges t
 requires-python = ">=3.11"
 dependencies = [
     "ast-grep-py>=0.51.0",
+    "pillow>=13.0.0",
 ]
 
 [project.scripts]
