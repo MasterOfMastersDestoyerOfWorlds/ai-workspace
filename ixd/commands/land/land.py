@@ -6,6 +6,8 @@ FOR THE USER ONLY. Every spelling of this command is on the Claude permission de
 
 import datetime
 import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -28,6 +30,7 @@ def land(
     no_mark: bool = False,
     force: bool = False,
     folded_into: str = "",
+    dry_run: bool = False,
 ) -> int:
     """Merge a worktree's change into the main branch and clean up after it.
 
@@ -72,8 +75,20 @@ def land(
 
     A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
     checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
-    naming several repositories has one worktree in each: land each (by name for the first, by
-    worktree path for the others); the ticket is marked DONE only when the last of them lands.
+    naming several repositories has one worktree in each, and one run lands all of them: every
+    pre-merge step (the interrupted-sync finish, sync, launch-entry strip, the main-checkout
+    check, squash) runs for every worktree first, so a refusal in one repository, named with its
+    reason, leaves none merged. Then each main branch is fast-forwarded, the repository the
+    others build on first (Ixdar before cromwell_movie); when a later fast-forward fails, the ones
+    already done are moved back (``git reset --keep``, so uncommitted edits in a main checkout
+    survive). Then every worktree and branch is removed, the ticket is marked DONE once, and each
+    main checkout is rebuilt. Pointed at the one worktree a ticket has left, it lands that one.
+    A stacked worktree (``--force``) lands alone.
+
+    ``--dry-run`` reads everything and changes nothing: for each worktree it prints the branch,
+    its distance from the main branch, the files changed, the launch entries a land would strip,
+    any main-checkout edits that would block the fast-forward, then the steps in the order a land
+    would run them. A sync's conflicts cannot be known without syncing, so it does not name them.
 
     A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
     ``--force``: then the worktree comes off its stack and lands as one commit holding every
@@ -94,6 +109,7 @@ def land(
     :param no_mark: leave the ticket's status alone instead of marking it DONE
     :param force: land a stacked worktree together with the unlanded bases it sits on
     :param folded_into: the branch this worktree's work already landed inside; retire it, merge nothing
+    :param dry_run: print what a land of this ticket would do in every repository, and change nothing
     """
     leftover = worktree.leftover_directory(worktree_name)
     if leftover is not None:
@@ -109,11 +125,84 @@ def land(
         )
         print("done")
         return 0
+    group = worktree.ticket_group(path, branch)
+    if dry_run:
+        dry_run_report(group, branch, message, body, force, keep_launch)
+        return 0
+    multiple = len(group) > 1
+    subject = message.strip() or default_message(branch, body)
+    items = []
+    for slot in group:
+        slot_path, slot_branch, slot_main = (
+            (path, branch, main_branch)
+            if slot == path
+            else worktree.resolve_worktree(str(slot), allow_rebase=True)
+        )
+        with naming_repository(slot, multiple):
+            items.append(begin_landing(slot_path, slot_branch, slot_main, subject, force, multiple))
+    for item in items:
+        with naming_repository(item.path, multiple):
+            prepare_landing(item, keep_launch)
+    fast_forward_all(items, multiple)
+    finish_landings(items, keep_worktree, no_mark, no_build, multiple)
+    print("done")
+    return 0
+
+
+@dataclass
+class Landing:
+    """One worktree on its way into its repository's main branch."""
+
+    path: Path
+    branch: str
+    main_branch: str
+    main_checkout: Path
+    subject: str
+    folded: list
+    before: str = ""
+    landed: str = ""
+    pending: bool = False
+
+
+@contextmanager
+def naming_repository(slot, multiple):
+    """Name the repository that refused, when a land spans several and none has merged yet.
+
+    :param slot: the worktree being checked, whose ``.claude/worktrees/<name>`` parents give the repository
+    :param multiple: whether the ticket lands in more than one repository
+    """
+    try:
+        yield
+    except SystemExit as stop:
+        if not multiple or not isinstance(stop.code, str):
+            raise
+        repo = Path(slot).parent.parent.parent.name
+        raise SystemExit(
+            f"{repo} refused ({slot}); nothing was merged in any repository, every worktree is as it was "
+            f"or already squashed on its branch:\n{stop.code}"
+        ) from None
+
+
+def begin_landing(path, branch, main_branch, subject, force, multiple):
+    """Check a worktree can land at all: not stacked, and its main checkout on the main branch.
+
+    :param path: the worktree
+    :param branch: its branch
+    :param main_branch: the branch it merges into, its base when stacked
+    :param subject: the commit message
+    :param force: land a stacked worktree together with the bases it sits on
+    :param multiple: whether the ticket lands in several repositories
+    :return: the :class:`Landing`, unstacked when ``force`` asked for it
+    """
     base = worktree.base_branch_of(path, branch)
     if base and not force:
         raise SystemExit(
             f"{branch} is stacked on {base}, which has not landed; land {base} first, or run land "
             f"--force to land {base} inside {branch}"
+        )
+    if base and multiple:
+        raise SystemExit(
+            f"{branch} is stacked on {base}; a stacked worktree lands alone, not with its ticket's others"
         )
     # A --force land that stopped (on sync conflicts, say) has already unstacked; the bases it
     # took in are recorded so the land run again still retires them.
@@ -122,16 +211,31 @@ def land(
     if folded:
         # resolve_worktree named the base as the branch to land onto; off the stack it is main.
         main_branch = worktree.main_branch_of(path)
-    subject = message.strip() or default_message(branch, body)
-    print(f"== landing {branch} as: {subject.splitlines()[0]}")
+    where = f" in {path.parent.parent.parent.name}" if multiple else ""
+    print(f"== landing {branch}{where} as: {subject.splitlines()[0]}")
     main_checkout = worktree.main_checkout_of(path)
     head = worktree.git(main_checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
     if head != main_branch:
         raise SystemExit(f"main checkout {main_checkout} is on {head!r}, not {main_branch!r}; refusing")
+    return Landing(path, branch, main_branch, main_checkout, subject, folded)
 
+
+def prepare_landing(item, keep_launch):
+    """Every step before the merge: finish a stopped sync, sync, strip launch entries, squash.
+
+    A worktree with no change left is either already in the main branch, or already squashed on
+    its branch by an earlier land that stopped, and is then ready to fast-forward.
+
+    :param item: the :class:`Landing`
+    :param keep_launch: keep the ticket-named launch.json entries
+    """
+    path, branch, main_branch = item.path, item.branch, item.main_branch
     finish_interrupted_sync(path, branch, main_branch)
-    print(f"== sync {branch} onto {main_branch}")
-    worktree.sync(path, branch, main_branch)
+    ahead, behind = worktree.ahead_behind(path, branch, main_branch)
+    squashed = not worktree.changed_files(path) and ahead > 0 and behind == 0
+    if not squashed:
+        print(f"== sync {branch} onto {main_branch}")
+        worktree.sync(path, branch, main_branch)
 
     if not keep_launch:
         removed = worktree.strip_ticket_launch_entries(path)
@@ -139,57 +243,209 @@ def land(
             print(f"== removed ticket launch entries: {', '.join(removed)}")
 
     if worktree.changed_files(path):
-        require_clean_main_files(path, main_checkout)
+        require_clean_main_files(path, item.main_checkout)
         print(f"== squash-commit {branch}")
-        worktree.commit(path, branch, main_branch, subject)
-        landed = worktree.git(path, "rev-parse", "--short", "HEAD")
-        print(f"== fast-forward {main_branch} in {main_checkout}")
+        worktree.commit(path, branch, main_branch, item.subject)
+        item.pending = True
+    elif squashed:
+        print(f"== {branch} is already squashed on its branch; ready to fast-forward")
+        item.pending = True
+    else:
+        require_already_merged(item.main_checkout, branch, main_branch)
+    if item.pending:
+        item.landed = worktree.git(path, "rev-parse", "--short", "HEAD")
+
+
+def fast_forward_all(items, multiple):
+    """Fast-forward each main branch in order, moving the finished ones back if a later one fails.
+
+    :param items: the :class:`Landing` list, the repository the others build on first
+    :param multiple: whether the ticket lands in several repositories
+    """
+    done = []
+    for item in (one for one in items if one.pending):
+        print(f"== fast-forward {item.main_branch} in {item.main_checkout}")
+        item.before = worktree.git(item.main_checkout, "rev-parse", "HEAD")
         merge = subprocess.run(
-            ["git", "-C", str(main_checkout), "merge", "--ff-only", branch], capture_output=True, text=True
+            ["git", "-C", str(item.main_checkout), "merge", "--ff-only", item.branch],
+            capture_output=True,
+            text=True,
         )
         if merge.returncode != 0:
+            undone = roll_back(done)
+            where = f"{item.main_checkout.name}: " if multiple else ""
             raise SystemExit(
-                f"fast-forward failed; the commit {landed} is on {branch}, nothing removed:\n"
-                f"{merge.stderr.strip()}"
+                f"{where}fast-forward failed; the commit {item.landed} is on {item.branch}, nothing removed:\n"
+                f"{merge.stderr.strip()}" + undone
             )
-        print(f"{main_branch} is now at {worktree.git(main_checkout, 'rev-parse', '--short', 'HEAD')}")
-        record_perf(path, branch)
-    else:
-        require_already_merged(main_checkout, branch, main_branch)
+        done.append(item)
+        print(
+            f"{item.main_branch} is now at {worktree.git(item.main_checkout, 'rev-parse', '--short', 'HEAD')}"
+        )
+    for item in done:
+        record_perf(item.path, item.branch)
 
+
+def roll_back(done):
+    """Move the main branches already fast-forwarded back to where they were.
+
+    ``reset --keep`` moves the branch and refuses rather than overwrite an uncommitted edit.
+
+    :param done: the :class:`Landing` list already merged, in merge order
+    :return: a line per repository for the refusal message, empty when nothing had merged
+    """
+    lines = []
+    for item in reversed(done):
+        back = subprocess.run(
+            ["git", "-C", str(item.main_checkout), "reset", "--keep", item.before],
+            capture_output=True,
+            text=True,
+        )
+        if back.returncode == 0:
+            lines.append(f"rolled back {item.main_checkout} to {item.before[:9]}")
+        else:
+            lines.append(
+                f"could not roll back {item.main_checkout}: run `git -C {item.main_checkout} reset --keep "
+                f"{item.before}` ({back.stderr.strip()})"
+            )
+    return "\n== " + "\n== ".join(lines) if lines else ""
+
+
+def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
+    """Remove every worktree and branch, mark the ticket DONE once, record the event, rebuild.
+
+    :param items: the merged :class:`Landing` list
+    :param keep_worktree: leave the worktrees and branches in place
+    :param no_mark: leave the ticket's status alone
+    :param no_build: skip recompiling the main checkouts
+    :param multiple: whether the ticket landed in several repositories
+    """
     close_last = not keep_worktree and editor.running_in_vscode()
-    if not keep_worktree and not close_last:
-        editor.close_and_remove(path, main_checkout, remove=False)
-    if keep_worktree:
-        print(f"== kept worktree {path} and branch {branch}")
-    else:
-        print(f"== remove worktree {path} and branch {branch}")
-        worktree.remove_worktree_record(main_checkout, path)
-        worktree.git(main_checkout, "branch", "-d", branch)
+    for item in items:
+        if not keep_worktree and not close_last:
+            editor.close_and_remove(item.path, item.main_checkout, remove=False)
+        if keep_worktree:
+            print(f"== kept worktree {item.path} and branch {item.branch}")
+            continue
+        print(f"== remove worktree {item.path} and branch {item.branch}")
+        worktree.remove_worktree_record(item.main_checkout, item.path)
+        worktree.git(item.main_checkout, "branch", "-d", item.branch)
         if not close_last:
-            editor.remove_folder(path)
+            editor.remove_folder(item.path)
 
+    branch = items[0].branch
     if not no_mark:
-        mark_ticket_done(branch, landed=path)
-    for base in folded:
-        retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark)
+        mark_ticket_done(branch, landed=[item.path for item in items])
+    for item in items:
+        for base in item.folded:
+            retire_folded_base(item.main_checkout, base, branch, keep_worktree, no_mark)
     ticket = worktree.ticket_for(branch) or {}
+    commits = [worktree.git(item.main_checkout, "rev-parse", "--short", "HEAD") for item in items]
     events.record(
         "landed",
         ticket.get("id", branch),
-        commit=worktree.git(main_checkout, "rev-parse", "--short", "HEAD"),
-        branch=main_branch,
+        commit=(
+            ", ".join(f"{item.main_checkout.name} {sha}" for item, sha in zip(items, commits))
+            if multiple
+            else commits[0]
+        ),
+        branch=", ".join(dict.fromkeys(item.main_branch for item in items)),
     )
     try:
         if not no_build:
-            rebuild_main_checkout(main_checkout)
+            for item in items:
+                rebuild_main_checkout(item.main_checkout)
     finally:
-        if close_last:
-            editor.close_and_remove_after_exit(path, main_checkout, ticket.get("id", branch))
-        elif not keep_worktree:
-            editor.remove_folder(path)
-    print("done")
-    return 0
+        for item in items:
+            if close_last:
+                editor.close_and_remove_after_exit(item.path, item.main_checkout, ticket.get("id", branch))
+            elif not keep_worktree:
+                editor.remove_folder(item.path)
+
+
+def dry_run_report(group, branch, message, body, force, keep_launch):
+    """Print what a land of the ticket would do in every repository, changing nothing.
+
+    :param group: the ticket's worktrees in landing order
+    :param branch: the ticket's branch name
+    :param message: the commit message override, or ""
+    :param body: which ticket field becomes the commit body
+    :param force: whether ``--force`` was given
+    :param keep_launch: whether launch entries would be kept
+    """
+    subject = message.strip() or default_message(branch, body)
+    print(f"== dry run: land {branch} as: {subject.splitlines()[0]}")
+    print(
+        f"   {len(group)} worktree(s), landing order: "
+        + ", ".join(one.parent.parent.parent.name for one in group)
+    )
+    refusals = []
+    for slot in group:
+        repo = slot.parent.parent.parent.name
+        path, slot_branch, main_branch = worktree.resolve_worktree(str(slot), allow_rebase=True)
+        main_checkout = worktree.main_checkout_of(path)
+        head = worktree.git(main_checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
+        ahead, behind = worktree.ahead_behind(path, slot_branch, main_branch)
+        changed = worktree.changed_files(path)
+        print(f"-- {repo}: {path}")
+        print(f"   branch {slot_branch} onto {main_branch}: {ahead} commit(s) ahead, {behind} behind")
+        print(f"   main checkout {main_checkout} is on {head!r}")
+        print(f"   {len(changed)} changed file(s) in the worktree")
+        if worktree.base_branch_of(path, slot_branch) and (not force or len(group) > 1):
+            refusals.append(f"{repo}: stacked on a branch that has not landed")
+        if head != main_branch:
+            refusals.append(f"{repo}: main checkout is on {head!r}, not {main_branch!r}")
+        if worktree.rebase_in_progress(path):
+            markers = worktree.conflict_markers(path)
+            print(f"   a sync is in progress; conflict markers remain: {bool(markers)}")
+            if markers:
+                refusals.append(f"{repo}: a sync is in progress with conflict markers remaining")
+        entries = [] if keep_launch else stripped_entries(path)
+        print(f"   launch entries a land would strip: {', '.join(entries) if entries else 'none'}")
+        overlap = overlapping_files(path, main_checkout) if changed else []
+        if overlap:
+            refusals.append(
+                f"{repo}: main checkout has uncommitted edits to {len(overlap)} file(s) this change touches"
+            )
+            print("   main checkout edits that block the fast-forward: " + ", ".join(overlap[:8]))
+    print("== steps, in order")
+    steps = []
+    for slot in group:
+        repo = slot.parent.parent.parent.name
+        steps.append(
+            f"{repo}: finish an interrupted sync, sync onto its main branch, strip launch entries, squash-commit"
+        )
+    for slot in group:
+        steps.append(
+            f"{slot.parent.parent.parent.name}: fast-forward its main branch (undone with reset --keep if a later one fails)"
+        )
+    steps.append("remove " + ", ".join(str(slot) for slot in group) + " and their branches")
+    steps.append(f"mark {branch.upper()} DONE once")
+    steps.append("record the landed event and rebuild each main checkout that has a pom.xml")
+    for number, step in enumerate(steps, 1):
+        print(f"   {number}. {step}")
+    if refusals:
+        print("== a land now would refuse:")
+        for refusal in refusals:
+            print(f"   {refusal}")
+    else:
+        print("== no refusal found without running the sync (its conflicts cannot be known in advance)")
+    print("dry run; nothing changed")
+
+
+def stripped_entries(path):
+    """The ticket-named launch entries a land would remove, read without writing anything.
+
+    :param path: the worktree
+    :return: the entry names, empty without a launch.json
+    """
+    launch = path / ".vscode" / "launch.json"
+    if not launch.exists():
+        return []
+    prefixes = worktree.ticket_prefixes()
+    return worktree.remove_launch_entries(
+        launch.read_text(encoding="utf-8"), lambda entry: worktree.names_a_ticket(entry, prefixes)
+    )[1]
 
 
 def record_perf(path, branch):
@@ -391,18 +647,28 @@ def require_clean_main_files(path, main_checkout):
     :param path: the worktree, its change as the uncommitted diff
     :param main_checkout: the repository's main checkout
     """
-
-    def touched(checkout):
-        status = worktree.git(checkout, "status", "--porcelain", "--untracked-files=all")
-        return {line[3:].split(" -> ")[-1].strip('"') for line in status.splitlines() if line.strip()}
-
-    overlap = sorted(touched(path) & touched(main_checkout))
+    overlap = overlapping_files(path, main_checkout)
     if overlap:
         raise SystemExit(
             f"the main checkout {main_checkout} has uncommitted edits to files this change touches, "
             f"which the fast-forward would overwrite; commit or move them first; nothing was committed or merged:\n"
             + "\n".join(f"  {name}" for name in overlap)
         )
+
+
+def overlapping_files(path, main_checkout):
+    """The files both the worktree's change and the main checkout's uncommitted edits touch.
+
+    :param path: the worktree, its change as the uncommitted diff
+    :param main_checkout: the repository's main checkout
+    :return: sorted file names
+    """
+
+    def touched(checkout):
+        status = worktree.git(checkout, "status", "--porcelain", "--untracked-files=all")
+        return {line[3:].split(" -> ")[-1].strip('"') for line in status.splitlines() if line.strip()}
+
+    return sorted(touched(path) & touched(main_checkout))
 
 
 def require_already_merged(main_checkout, branch, main_branch):
@@ -430,13 +696,14 @@ def mark_ticket_done(branch, landed=None):
     stays unmarked while a worktree of it is left in another one, so the last land marks it.
 
     :param branch: the worktree's branch, whose upper-cased name is the ticket id
-    :param landed: the worktree just landed, which does not count as one left
+    :param landed: the worktree just landed, or the list of them, which do not count as ones left
     """
     ticket = worktree.ticket_for(branch)
     if not ticket:
         print(f"== ticket: no {branch.upper()} in {TICKET_REPO}; nothing to mark")
         return
-    remaining = worktree.ticket_worktrees(branch, exclude=landed)
+    gone = [landed] if isinstance(landed, Path) else list(landed or [])
+    remaining = [one for one in worktree.ticket_worktrees(branch) if one not in gone]
     if remaining:
         print(
             f"== ticket: {ticket['id']} left as it is; still has worktree(s) in "

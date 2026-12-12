@@ -34,6 +34,9 @@ BASE_KEY = "ixdbase"
 FORK_KEY = "ixdfork"
 CODE_ROOT = repo_home()
 TICKET_REPO = CODE_ROOT / "ixdar-tickets"
+# Repositories that other repositories build on, in the order a ticket spanning them lands: the
+# film repository's models call the Ixdar nodes, so Ixdar's main branch moves first.
+LAND_ORDER = ("Ixdar", "cromwell_movie")
 TRANSCRIPT_ROOT = Path.home() / ".claude" / "projects"
 WORKTREE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 TICKET_ENTRY_NAME = re.compile(r"^\s*([A-Za-z]+)-\d+\b")
@@ -135,6 +138,23 @@ def ticket_worktrees(name, exclude=None):
         if (candidate / ".git").exists() and candidate != exclude:
             found.append(candidate)
     return found
+
+
+def ticket_group(path, branch):
+    """The worktrees one land or archive of a ticket takes together, the repository others need first.
+
+    A ticket naming several repositories has a worktree in each; the one given and every sibling
+    still alive. A worktree whose ticket names no other live worktree is a group of one.
+
+    :param path: the worktree the command was pointed at
+    :param branch: its branch, which is the ticket's name
+    :return: worktree directories ordered by ``LAND_ORDER`` (Ixdar before cromwell_movie), ``[path]`` alone
+    """
+    members = ticket_worktrees(branch)
+    if path not in members or len(members) == 1:
+        return [path]
+    rank = {name: index for index, name in enumerate(LAND_ORDER)}
+    return sorted(members, key=lambda one: rank.get(one.parent.parent.parent.name, len(rank)))
 
 
 def shell_directory():

@@ -34,8 +34,10 @@ def archive(
     session sees on its next prompt.
 
     A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
-    naming several repositories has one worktree in each: archive each (the others by worktree
-    path); the ticket is marked ARCHIVED only when the last of them is gone.
+    naming several repositories has one worktree in each, and one run archives all of them: every
+    worktree is checked (tag free, something to archive) before any is committed, so a refusal in
+    one repository, named with its reason, leaves all as they were. The ticket is marked ARCHIVED
+    once.
 
     Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
     tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
@@ -48,46 +50,66 @@ def archive(
     """
     if not reason.strip():
         raise SystemExit("--reason must say why the work is shelved")
-    path, branch, main_branch = worktree.resolve_worktree(worktree_name)
-    main_checkout = worktree.main_checkout_of(path)
+    path, branch, _ = worktree.resolve_worktree(worktree_name)
+    group = worktree.ticket_group(path, branch)
     tag = TAG_PREFIX + branch
-    if worktree.git(path, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False):
-        raise SystemExit(f"tag {tag} already exists; delete it first if this is a second archive of {branch}")
-
     ticket = worktree.ticket_for(branch)
     subject = message.strip() or default_subject(branch, ticket)
-    ahead, _ = worktree.ahead_behind(path, branch, main_branch)
-    if worktree.changed_files(path):
-        print(f"== commit {branch}: {subject}")
-        worktree.stage_all(path)
-        worktree.git(path, "commit", "--quiet", "-m", subject + "\n\n" + reason.strip())
-    elif ahead == 0:
-        raise SystemExit(f"{branch} has no uncommitted change and no commits of its own; nothing to archive")
-    else:
-        print(f"== {branch} is already committed ({ahead} commit(s) ahead of {main_branch})")
+    # Every worktree is checked before any is committed, so a refusal in one repository leaves all as they were.
+    slots = []
+    for slot in group:
+        slot_path = path if slot == path else worktree.resolve_worktree(str(slot))[0]
+        repo = worktree.main_checkout_of(slot_path).name
+        main_branch = worktree.main_branch_of(slot_path)
+        if worktree.git(slot_path, "rev-parse", "--verify", "--quiet", f"refs/tags/{tag}", check=False):
+            raise SystemExit(
+                f"{repo}: tag {tag} already exists; delete it first if this is a second archive of {branch}; "
+                f"nothing was archived in any repository"
+            )
+        ahead, _ = worktree.ahead_behind(slot_path, branch, main_branch)
+        if not worktree.changed_files(slot_path) and ahead == 0:
+            raise SystemExit(
+                f"{repo}: {branch} has no uncommitted change and no commits of its own; nothing to archive; "
+                f"nothing was archived in any repository"
+            )
+        slots.append((slot_path, main_branch, ahead))
 
-    archived = worktree.git(path, "rev-parse", "--short", "HEAD")
-    worktree.git(path, "tag", "-a", tag, "-m", reason.strip(), "HEAD")
-    print(f"== tagged {tag} at {archived}")
+    archived = []
+    for slot_path, main_branch, ahead in slots:
+        main_checkout = worktree.main_checkout_of(slot_path)
+        if worktree.changed_files(slot_path):
+            print(f"== commit {branch} in {main_checkout.name}: {subject}")
+            worktree.stage_all(slot_path)
+            worktree.git(slot_path, "commit", "--quiet", "-m", subject + "\n\n" + reason.strip())
+        else:
+            print(f"== {branch} is already committed ({ahead} commit(s) ahead of {main_branch})")
+        commit = worktree.git(slot_path, "rev-parse", "--short", "HEAD")
+        worktree.git(slot_path, "tag", "-a", tag, "-m", reason.strip(), "HEAD")
+        print(f"== tagged {tag} at {commit} in {main_checkout.name}")
+        archived.append(commit)
 
-    if keep_worktree:
-        print(f"== kept worktree {path} and branch {branch}")
-    else:
-        print(f"== remove worktree {path} and branch {branch}")
-        editor.close_and_remove(path, main_checkout, remove=False)
-        worktree.remove_worktree_record(main_checkout, path)
+    for slot_path, _, _ in slots:
+        main_checkout = worktree.main_checkout_of(slot_path)
+        if keep_worktree:
+            print(f"== kept worktree {slot_path} and branch {branch}")
+            continue
+        print(f"== remove worktree {slot_path} and branch {branch}")
+        editor.close_and_remove(slot_path, main_checkout, remove=False)
+        worktree.remove_worktree_record(main_checkout, slot_path)
         worktree.git(main_checkout, "branch", "-D", branch)
-        editor.remove_folder(path)
+        editor.remove_folder(slot_path)
 
-    remaining = worktree.ticket_worktrees(branch, exclude=path)
+    gone = [slot_path for slot_path, _, _ in slots]
+    remaining = [one for one in worktree.ticket_worktrees(branch) if one not in gone]
     if remaining and not no_mark:
         print(
             f"== ticket: left as it is; still has worktree(s) in {', '.join(str(one) for one in remaining)}"
         )
     elif not no_mark:
-        mark_ticket_archived(branch, ticket, tag, archived, reason.strip())
+        mark_ticket_archived(branch, ticket, tag, ", ".join(dict.fromkeys(archived)), reason.strip())
     events.record("archived", (ticket or {}).get("id", branch), tag=tag, reason=reason.strip())
-    print(f"archived; restore with: git worktree add {path} {tag}")
+    for slot_path in gone:
+        print(f"archived; restore with: git worktree add {slot_path} {tag}")
     return 0
 
 
