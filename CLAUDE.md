@@ -116,6 +116,13 @@ When only one ticket is being worked on, do it in this session yourself: no Agen
 and no separate session, so the user talks to the one doing the work. Subagents are for several
 tickets at once.
 
+Once a session is coordinating agents (several tickets in flight), it is the coordinator, not the
+editor. It briefs agents, relays the user's notes, checks their renders and reports, and keeps the
+tickets. A change to a ticket's code or models goes to that ticket's agent (resumed, or a new one
+told to read `ixd wt status`), even when the coordinator can see the fix; finishing an agent's job
+itself is wrong. Only very small things stay with the coordinator: a one- or two-line fix, a
+launch entry, a ticket update, deleting a stray file.
+
 For Ixdar tickets, agents work in `$REPO_HOME/Ixdar/.claude/worktrees/<ticket>` on a branch
 of the same name and add a `.vscode/launch.json` entry plus screenshots under `tmp/` so the user
 can verify with F5. Git inside a worktree goes through `ixd wt` (the bare `wt` is an alias;

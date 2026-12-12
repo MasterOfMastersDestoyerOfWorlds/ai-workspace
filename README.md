@@ -106,7 +106,7 @@ uv run black ixd hooks
 | [`ixd land`](#ixd-land) | Merge a worktree's change into the main branch and clean up after it. |
 | [`ixd ninfer`](#ixd-ninfer) | Start ninfer in the Windows box's WSL distro and make sure pi's models.json points at it. |
 | [`ixd review`](#ixd-review) | Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW. |
-| [`ixd setup`](#ixd-setup) | Clone the repositories, install the commands and difftastic, record REPO_HOME, install autofix. |
+| [`ixd setup`](#ixd-setup) | Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix. |
 | [`ixd ssh setup`](#ixd-ssh-setup) | Send the Windows-side OpenSSH setup script to a peer, keyed to this machine, and test it. |
 | [`ixd stats`](#ixd-stats) | Print wall time by activity, thinking pauses, slow calls, errors and repeated command shapes. |
 | [`ixd wt abort`](#ixd-wt-abort) | Abandon an interrupted sync and restore the state the worktree was in before it. |
@@ -350,10 +350,10 @@ the up and down arrows (or k and j) or type an entry's number, then press enter 
 
 ### ixd setup
 
-Clone the repositories, install the commands and difftastic, record REPO_HOME, install autofix.
+Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
 
 ```
-ixd setup [--repo-home REPO-HOME] [--dry-run] [--no-shell] [--no-tools] [--no-maven]
+ixd setup [--repo-home REPO-HOME] [--dry-run] [--no-shell] [--no-tools] [--no-maven] [--no-blender]
 ```
 
 Every step is idempotent, so rerunning after a partial failure is safe. REPO_HOME defaults to the
@@ -367,6 +367,7 @@ directory holding this checkout, because the other repositories are its siblings
 | `--no-shell` | off | do not touch the shell profile or the user environment |
 | `--no-tools` | off | skip installing the commands and difftastic, and syncing the environment |
 | `--no-maven` | off | skip installing the autofix artifact into ~/.m2 |
+| `--no-blender` | off | skip finding Blender, putting its folder on PATH and recording BLENDER |
 
 ## ssh
 

@@ -20,7 +20,7 @@ positional arguments:
     review    Open a ticket's page in the browser and its worktree in VS Code,
               or pick one in REVIEW.
     setup     Clone the repositories, install the commands and difftastic,
-              record REPO_HOME, install autofix.
+              record REPO_HOME, put Blender on PATH, install autofix.
     ssh       setup
     stats     Print wall time by activity, thinking pauses, slow calls, errors
               and repeated command shapes.
@@ -254,9 +254,9 @@ options:
 ## ixd setup
 ```
 usage: ixd setup [-h] [--repo-home REPO_HOME] [--dry-run] [--no-shell]
-                 [--no-tools] [--no-maven]
+                 [--no-tools] [--no-maven] [--no-blender]
 
-Clone the repositories, install the commands and difftastic, record REPO_HOME, install autofix.
+Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
 
 Every step is idempotent, so rerunning after a partial failure is safe. REPO_HOME defaults to the
 directory holding this checkout, because the other repositories are its siblings. It is written to
@@ -272,6 +272,8 @@ options:
   --no-tools            skip installing the commands and difftastic, and
                         syncing the environment
   --no-maven            skip installing the autofix artifact into ~/.m2
+  --no-blender          skip finding Blender, putting its folder on PATH and
+                        recording BLENDER
 ```
 ## ixd ssh
 ```

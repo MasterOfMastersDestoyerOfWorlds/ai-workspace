@@ -6,7 +6,10 @@
                    or cargo
   3. REPO_HOME     .claude/settings.local.json for Claude sessions and hooks, and the shell profile
                    (bash, zsh, fish) or the user environment on Windows
-  4. autofix       mvn install of the checkstyle artifact Ixdar's build and the edit hook need
+  4. blender       find_blender() (PATH, Steam libraries, standard install folders), its folder
+                   added to the user PATH (registry on Windows, the shell profile elsewhere), and
+                   BLENDER=<exe> in .claude/settings.local.json for sessions started earlier
+  5. autofix       mvn install of the checkstyle artifact Ixdar's build and the edit hook need
 
 Every step is idempotent, so rerunning after a partial failure is safe. Works on Linux, macOS and
 Windows.
@@ -15,6 +18,7 @@ Windows.
 import json
 import os
 import platform
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -197,6 +201,157 @@ def configure_shell(home, dry_run):
     update_profile(Path.home() / SHELL_PROFILES.get(shell, ".profile"), home, dry_run)
 
 
+BLENDER_NAME = "blender.exe" if platform.system() == "Windows" else "blender"
+BLENDER_VARIABLE = "BLENDER"
+BLENDER_MARK = "# ai-workspace: blender"
+
+
+def steam_roots():
+    """The Steam installs that exist on this machine, from environment variables and the home directory."""
+    system = platform.system()
+    if system == "Windows":
+        bases = [os.environ.get("ProgramFiles(x86)"), os.environ.get("ProgramFiles")]
+        candidates = [Path(base) / "Steam" for base in bases if base]
+    elif system == "Darwin":
+        candidates = [Path.home() / "Library" / "Application Support" / "Steam"]
+    else:
+        candidates = [Path.home() / ".steam" / "steam", Path.home() / ".local" / "share" / "Steam"]
+    return [root for root in candidates if root.is_dir()]
+
+
+def steam_libraries(root):
+    """A Steam install and every library folder its libraryfolders.vdf lists."""
+    libraries = [root]
+    vdf = root / "steamapps" / "libraryfolders.vdf"
+    if vdf.is_file():
+        for match in re.finditer(r'"path"\s+"([^"]+)"', vdf.read_text(encoding="utf-8", errors="replace")):
+            libraries.append(Path(match.group(1).replace("\\\\", "\\")))
+    return libraries
+
+
+def blender_candidates():
+    """Directories that may hold the Blender executable, most specific first."""
+    system = platform.system()
+    found = []
+    for root in steam_roots():
+        for library in steam_libraries(root):
+            found.append(library / "steamapps" / "common" / "Blender")
+    if system == "Windows":
+        program_files = os.environ.get("ProgramFiles")
+        if program_files:
+            found += sorted(
+                (Path(program_files) / "Blender Foundation").glob("Blender *"),
+                key=lambda path: [int(part) for part in re.findall(r"\d+", path.name)],
+                reverse=True,
+            )
+    elif system == "Darwin":
+        found.append(Path("/Applications/Blender.app/Contents/MacOS"))
+    else:
+        found.append(Path("/snap/bin"))
+        found += sorted(Path("/opt").glob("blender*"), reverse=True)
+    return found
+
+
+def find_blender():
+    """The Blender executable: on PATH, else in a standard install place; None when absent."""
+    on_path = shutil.which("blender")
+    if on_path:
+        return Path(on_path)
+    for directory in blender_candidates():
+        candidate = directory / BLENDER_NAME
+        if candidate.is_file():
+            return candidate
+    return None
+
+
+def same_directory(left, right):
+    return os.path.normcase(os.path.normpath(os.path.expandvars(str(left)))) == os.path.normcase(
+        os.path.normpath(os.path.expandvars(str(right)))
+    )
+
+
+def add_to_windows_user_path(directory, dry_run):
+    """Appends directory to HKCU\\Environment Path as REG_EXPAND_SZ, keeping every entry, then broadcasts."""
+    import ctypes
+    import winreg
+
+    with winreg.OpenKey(
+        winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ | winreg.KEY_WRITE
+    ) as key:
+        try:
+            current, kind = winreg.QueryValueEx(key, "Path")
+        except FileNotFoundError:
+            current, kind = "", winreg.REG_EXPAND_SZ
+        entries = [entry for entry in current.split(";") if entry]
+        if any(same_directory(entry, directory) for entry in entries):
+            print(f"  user PATH: already has {directory}")
+            return
+        print(f"  user PATH: add {directory}")
+        if dry_run:
+            return
+        winreg.SetValueEx(key, "Path", 0, kind, ";".join(entries + [str(directory)]))
+    ctypes.windll.user32.SendMessageTimeoutW(
+        0xFFFF, 0x001A, 0, "Environment", 0x2, 5000, ctypes.byref(ctypes.c_ulong())
+    )
+
+
+def add_to_profile_path(path, directory, dry_run):
+    """Adds or replaces our PATH line in a POSIX shell profile, leaving other lines alone."""
+    wanted = f'export PATH="$PATH:{directory}" {BLENDER_MARK}'
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    kept = [line for line in lines if not line.endswith(BLENDER_MARK)]
+    if lines == kept + [wanted]:
+        print(f"  {path}: already has {directory} on PATH")
+        return
+    print(f"  {path}: {wanted}")
+    if not dry_run:
+        path.write_text("\n".join(kept + [wanted]) + "\n", encoding="utf-8")
+
+
+def configure_blender_path(directory, dry_run):
+    """Puts the Blender folder on the user's PATH for new terminals and processes."""
+    if platform.system() == "Windows":
+        add_to_windows_user_path(directory, dry_run)
+        return
+    shell = os.path.basename(os.environ.get("SHELL", "bash"))
+    if shell == "fish":
+        run(["fish", "-c", f"fish_add_path '{directory}'"], dry_run=dry_run)
+        return
+    add_to_profile_path(Path.home() / SHELL_PROFILES.get(shell, ".profile"), directory, dry_run)
+
+
+def write_blender_setting(executable, dry_run, path=LOCAL_SETTINGS):
+    """Records BLENDER in .claude/settings.local.json so a session started earlier finds it."""
+    settings = {}
+    if path.is_file():
+        try:
+            settings = json.loads(path.read_text(encoding="utf-8"))
+        except ValueError:
+            raise SystemExit(f"{path} is not valid JSON; fix or remove it") from None
+    env = settings.setdefault("env", {})
+    if env.get(BLENDER_VARIABLE) == str(executable):
+        print(f"  {path.name}: {BLENDER_VARIABLE} already {executable}")
+        return
+    env[BLENDER_VARIABLE] = str(executable)
+    print(f"  {path.name}: env.{BLENDER_VARIABLE} = {executable}")
+    if not dry_run:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+
+
+def install_blender(no_shell, dry_run):
+    """Finds Blender, puts its folder on PATH and records BLENDER for Claude sessions."""
+    print("== blender")
+    executable = find_blender()
+    if executable is None:
+        print("  blender not found; install it from https://www.blender.org/download/ or Steam, then rerun")
+        return
+    print(f"  found {executable}")
+    write_blender_setting(executable, dry_run)
+    if not no_shell:
+        configure_blender_path(executable.parent, dry_run)
+
+
 def install_autofix(home, dry_run):
     """Builds the checkstyle artifact into ~/.m2 once, so Ixdar compiles and the edit hook runs."""
     print("== autofix artifact")
@@ -213,7 +368,7 @@ def install_autofix(home, dry_run):
     run(["mvn", "-q", "install", "-DskipTests"], cwd=autofix, dry_run=dry_run)
 
 
-def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_maven=False):
+def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_maven=False, no_blender=False):
     """Prepare this machine, running the steps in the module docstring.
 
     :param given_home: where the repositories should live, or empty for the default
@@ -221,6 +376,7 @@ def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_mav
     :param no_shell: leave the shell profile and the user environment alone
     :param no_tools: skip installing the commands and syncing the environment
     :param no_maven: skip installing the autofix artifact
+    :param no_blender: skip finding Blender and putting it on PATH
     :return: the exit code, always zero when nothing raised
     """
     home = Path(os.path.expanduser(given_home)).resolve() if given_home else repo_home()
@@ -234,6 +390,8 @@ def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_mav
     write_local_settings(home, dry_run)
     if not no_shell:
         configure_shell(home, dry_run)
+    if not no_blender:
+        install_blender(no_shell, dry_run)
     if not no_maven:
         install_autofix(home, dry_run)
     print("done; open a new terminal so the shell picks up " + REPO_HOME_VARIABLE)

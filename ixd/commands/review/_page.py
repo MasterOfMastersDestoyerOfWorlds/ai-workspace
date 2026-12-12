@@ -25,7 +25,8 @@ ABSOLUTE_PATH = re.compile(r"^(/|~/)")
 PLAN_PHASE = re.compile(r"\b(?:repo plan )?phase \d[\w.]*(?:, merge [\w.]+)?", re.IGNORECASE)
 RULINGS = re.compile(r"^\s*(?:rulings?\b|.*\(user ruling\))", re.IGNORECASE)
 MEASUREMENTS_NAME = "{ticket}-measurements.json"
-MODELS_PAGE = "http://localhost:8766/site/models.html"
+FILM_SERVER = "http://localhost:8766"
+MODELS_PAGE = f"{FILM_SERVER}/site/models.html"
 SCREENSHOT_LIMIT = 60
 READ_FIRST_COUNT = 6
 MECHANICAL_LABELS = {"renamed": "moved", "modified": "imports/comments only", "added": "new"}
@@ -625,6 +626,46 @@ def diff_sections(ticket_id, worktree_path):
     ]
 
 
+def ticket_launch_entry(ticket_id):
+    """The name of the first launch entry named after the ticket in any of its worktrees, or None.
+
+    Every repository's worktree of that name counts, not only the ticket's own repos: a film
+    ticket renders through an Ixdar worktree, which is where its launch entry lives.
+    """
+    for worktree in sorted(wt.CODE_ROOT.glob(f"*/.claude/worktrees/{ticket_id.lower()}")):
+        try:
+            entry = wt.entry_for_ticket(worktree, ticket_id)
+        except SystemExit:
+            continue
+        if entry:
+            return str(entry.get("name"))
+    return None
+
+
+def launch_button(ticket_id):
+    """An "Open in Ixdar" button running the ticket's launch entry through the film site's server.
+
+    The page is opened from ``file://``, so the button posts to the server's absolute address, the
+    same ``/api/ixdar/<id>/open`` the models page's "open in Ixdar" uses; it answers in the page.
+    """
+    name = ticket_launch_entry(ticket_id)
+    if not name:
+        return ""
+    url = f"{FILM_SERVER}/api/ixdar/{ticket_id.lower()}/open"
+    script = (
+        "async function openInIxdar(b){const out=document.getElementById('launch-out');b.disabled=true;"
+        "out.textContent='launching (the first launch builds Ixdar, which can take minutes)...';"
+        f"try{{const r=await fetch({json.dumps(url)},{{method:'POST'}});const j=await r.json();"
+        "out.textContent=j.message||JSON.stringify(j);}catch(err){out.textContent="
+        f"'the film site server did not answer at {FILM_SERVER} (start it with tools/launch_site.py): '+err;}}"
+        "b.disabled=false;}"
+    )
+    return (
+        f'<button class="button" onclick="openInIxdar(this)" title="{e(name)}">Open in Ixdar: {e(name)}</button>'
+        f'<pre id="launch-out" class="muted"></pre><script>{script}</script>'
+    )
+
+
 def render(ticket, ticket_path, worktree_path):
     """The whole page for one ticket.
 
@@ -648,6 +689,9 @@ def render(ticket, ticket_path, worktree_path):
             f'<a class="button" href="{e(vscode_link(worktree_path))}">Open worktree in VS Code</a>'
         )
     buttons.append(f'<a class="button secondary" href="{e(vscode_link(ticket_path))}">Open ticket JSON</a>')
+    launch = launch_button(str(ticket_id))
+    if launch:
+        buttons.append(launch)
     if ticket.get("model"):
         model_url = f"{MODELS_PAGE}#{ticket['model']}"
         buttons.append(
