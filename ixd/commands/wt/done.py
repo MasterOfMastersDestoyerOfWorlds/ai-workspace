@@ -8,7 +8,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, perf, reuse, watertight, worktree
+from ... import diagnostics, perf, reuse, watertight, webbuild, worktree
 from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
@@ -58,6 +58,11 @@ def done(
     After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
     CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
     them stale is refused with the files named.
+
+    Then, when the diff touches ``ixdar-app/src/main``, ``ixdar-cli teavm-build`` packages the web
+    bundle and the gate refuses the TeaVM ``[ERROR]`` entries the diff adds over master's (a
+    method the web build cannot compile, with our first frame in its call path); master's set is
+    built once per master commit and cached, and the time the gate adds is printed.
 
     Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
     the diff adds are refused unless the ticket's definition of done names them: strip them, or
@@ -109,6 +114,7 @@ def done(
         return finish_without_maven(path, branch)
     build(path)
     require_generated_docs_current(path)
+    webbuild.require_web_build(path, branch)
     refreshed = worktree.refresh_ide_classes(path)
     if refreshed:
         print(

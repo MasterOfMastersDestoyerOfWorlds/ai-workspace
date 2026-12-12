@@ -574,6 +574,11 @@ After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command
 CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
 them stale is refused with the files named.
 
+Then, when the diff touches ``ixdar-app/src/main``, ``ixdar-cli teavm-build`` packages the web
+bundle and the gate refuses the TeaVM ``[ERROR]`` entries the diff adds over master's (a
+method the web build cannot compile, with our first frame in its call path); master's set is
+built once per master commit and cached, and the time the gate adds is printed.
+
 Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
 the diff adds are refused unless the ticket's definition of done names them: strip them, or
 name them there when they are meant to land. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
