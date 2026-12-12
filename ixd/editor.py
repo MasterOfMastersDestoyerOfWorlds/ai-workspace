@@ -32,7 +32,7 @@ WINDOW_LINE = re.compile(r"\bwindow \[\d+\] \((.*)\)\s*$")
 APP_SUFFIX = " - Visual Studio Code"
 WM_CLOSE = 0x0010
 SYNCHRONIZE = 0x00100000
-DETACHED_PROCESS = 0x00000008
+CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CLEANUP_LOG = "land-cleanup.log"
@@ -339,7 +339,9 @@ def close_and_remove_after_exit(folder, main_checkout, ticket):
         if os.name != "nt":
             subprocess.Popen(command, start_new_session=True, **options)
         else:
-            flags = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
+            # A hidden console of its own, not none: with DETACHED_PROCESS the venv launcher's real
+            # python opened a Windows Terminal window that took the user's focus (2026-12-12).
+            flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
             try:
                 # Outside the terminal's job object, which VS Code may kill with the window.
                 subprocess.Popen(command, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **options)
