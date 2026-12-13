@@ -26,6 +26,12 @@ a statement dropped (a Type-3 clone) still chains. A dense chain covering MIN_BL
 or MIN_LOCAL_BLOCK_TOKENS when the copy is in the same file or the same change, is reported as a
 DuplicateBlock with both line ranges.
 
+Declarative data is not copied logic: a statement that is one fluent call chain
+(``RouteDoc.builder()...build()``) whose arguments are only literals, constants, field or enum
+references and string concatenation keeps its literals' content in the block print, so two such
+chains match only when they carry the same data, while a copied loop or arithmetic still hashes
+alike under renaming.
+
 Parsing is a tokenizer and a brace-matching walk, not a compiler: types resolve by simple name.
 The index is cached per module under ~/.cache/ai-workspace-hooks/method-index/, keyed by file
 mtime and size, so an edit re-reads only the files that changed.
@@ -90,7 +96,17 @@ BLOCK_GAP = 60
 
 BLOCK_DRIFT = 40
 
-INDEX_VERSION = f"7-{KGRAM}-{WINNOW}"
+INDEX_VERSION = f"8-{KGRAM}-{WINNOW}"
+
+# Tokens a declarative statement may hold besides identifiers and literals: calls, string
+# concatenation, an assignment or a return. Anything else (arithmetic, a comparison, a lambda, a
+# block, a ternary) makes the statement logic.
+DECLARATIVE_PUNCT = frozenset(". ( ) , + = ;".split())
+
+DECLARATIVE_KEYWORDS = frozenset("return new this null true false".split())
+
+# A fluent chain needs this many ``.name(`` calls to count as declarative data.
+DECLARATIVE_CALLS = 2
 
 LITERAL_KINDS = ("number", "string", "char", "text")
 
@@ -280,8 +296,49 @@ def body_hash(tokens):
     return hashlib.sha1(" ".join(normalised).encode()).hexdigest()[:16]
 
 
+def declarative_literals(tokens):
+    """The indices of the literals inside declarative statements, which keep their content.
+
+    A declarative statement is one fluent call chain (at least DECLARATIVE_CALLS ``.name(``
+    calls) holding a literal, whose only other tokens are identifiers, constants, field and enum
+    references, calls, commas, ``+`` for string concatenation and one assignment or return.
+    ``RouteDoc.builder().commandName("a").param("x", "text")...build()`` is such a chain: it is
+    data, and with every literal erased any two of them hash alike.
+    """
+    found = set()
+    start = 0
+    for end, (_, text, _) in enumerate(tokens):
+        if text in ("{", "}"):
+            start = end + 1
+        elif text == ";":
+            statement = range(start, end + 1)
+            start = end + 1
+            literals = [at for at in statement if tokens[at][0] in LITERAL_KINDS]
+            calls = sum(
+                tokens[at][1] == "." and tokens[at + 1][0] == "ident" and tokens[at + 2][1] == "("
+                for at in statement
+                if at + 2 < len(tokens)
+            )
+            if (
+                literals
+                and calls >= DECLARATIVE_CALLS
+                and all(declarative_token(tokens[at]) for at in statement)
+            ):
+                found.update(literals)
+    return found
+
+
+def declarative_token(token):
+    kind, text, _ = token
+    if kind == "ident":
+        return text not in KEYWORDS or text in DECLARATIVE_KEYWORDS
+    return kind in LITERAL_KINDS or text in DECLARATIVE_PUNCT
+
+
 def block_tokens(tokens, line_of):
     """A body's tokens for block matching, with the line each is on.
+
+    The literals of a declarative chain (``declarative_literals``) keep their content.
 
     Looser than ``body_hash``: a qualified name (``order.length``, ``this.count``) folds into one
     placeholder, and a called name keeps only its last word, so ``surface.faceIdAt(face)`` and
@@ -291,8 +348,14 @@ def block_tokens(tokens, line_of):
     texts = []
     lines = []
     index = 0
+    data = declarative_literals(tokens)
     while index < len(tokens):
         kind, text, offset = tokens[index]
+        if index in data:
+            texts.append(f"L{zlib.crc32(text.encode()):08x}")
+            lines.append(line_of(offset))
+            index += 1
+            continue
         if text == "final" or text == "@" and kind == "punct":
             index += 2 if text == "@" else 1
             continue
