@@ -17,6 +17,7 @@ import os
 import re
 from pathlib import Path
 
+from ... import launch_check
 from ... import worktree as wt
 from . import _changes as changes
 from . import _top as top
@@ -558,7 +559,24 @@ def verification_section(path, branch, ticket_id):
     if len(rows) == 1:
         rows.append(("tests", '<span class="muted">no counts in the measurements file</span>'))
     body = "<dl>" + "".join(f"<dt>{label}</dt><dd>{value}</dd>" for label, value in rows) + "</dl>"
-    shots = wt.screenshots_under(path)
+    verdict = launch_check.read_verdict(path, branch)
+    launch_shot = path / "tmp" / f"{branch}-launch.png"
+    if verdict is None:
+        body += '<p class="muted">The launch entry has not been through <code>ixd wt done</code>\'s launch check.</p>'
+    else:
+        outcome, judged, text = verdict
+        stale = (
+            ""
+            if entry and launch_check.same_entry(judged, entry)
+            else " (the entry changed since; not yet re-checked)"
+        )
+        body += f"<h3>Launch check: {e(outcome)}{e(stale)}</h3><pre>{e(text)}</pre>"
+        if launch_shot.is_file():
+            body += (
+                f'<figure><a href="{e(launch_shot.as_uri())}"><img src="{e(launch_shot.as_uri())}"></a>'
+                f"<figcaption>{e(launch_shot.relative_to(path))}: the launch run's own capture</figcaption></figure>"
+            )
+    shots = [shot for shot in wt.screenshots_under(path) if shot != launch_shot]
     if shots:
         shown = shots[-SCREENSHOT_LIMIT:]
         figures = "".join(
@@ -612,11 +630,18 @@ def diff_sections(ticket_id, worktree_path):
         ]
     try:
         path, branch, base = wt.resolve_worktree(str(worktree_path))
-        change = changes.read_change(path, base)
     except (SystemExit, OSError) as error:
         return [section("Change", f'<p class="muted">{e(error)}</p>', "alert")]
-    except Exception as error:  # a git failure must not lose the rest of the page
-        return [section("Change", f'<p class="muted">reading the diff failed: {e(error)}</p>', "alert")]
+    try:
+        change = changes.read_change(path, base)
+    except (Exception, SystemExit) as error:  # a git failure must not lose the rest of the page
+        detail = error if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
+        return [
+            section("Change", f'<p class="muted">reading the diff failed: {e(detail)}</p>', "alert"),
+            measurements_section(path, ticket_id),
+            verification_section(path, branch, ticket_id),
+            worktree_details(path, branch, base),
+        ]
     return [
         boundaries_section(change),
         clusters_section(change, path),
@@ -639,7 +664,7 @@ def ticket_launch_entry(ticket_id):
         except SystemExit:
             continue
         if entry:
-            return str(entry.get("name"))
+            return worktree, entry
     return None
 
 
@@ -648,10 +673,21 @@ def launch_button(ticket_id):
 
     The page is opened from ``file://``, so the button posts to the server's absolute address, the
     same ``/api/ixdar/<id>/open`` the models page's "open in Ixdar" uses; it answers in the page.
+    The server runs the first ``<ID>: ...`` entry of the ticket's worktrees, the one found here;
+    the button says whether ``wt done``'s launch check passed that entry as it stands.
     """
-    name = ticket_launch_entry(ticket_id)
-    if not name:
+    found = ticket_launch_entry(ticket_id)
+    if not found:
         return ""
+    worktree, entry = found
+    name = str(entry.get("name"))
+    verdict = launch_check.read_verdict(worktree, ticket_id.lower())
+    if verdict is None:
+        checked = "not yet through wt done's launch check"
+    elif not launch_check.same_entry(verdict[1], entry):
+        checked = f"changed since wt done's launch check ({verdict[0]})"
+    else:
+        checked = f"wt done's launch check: {verdict[0]}"
     url = f"{FILM_SERVER}/api/ixdar/{ticket_id.lower()}/open"
     script = (
         "async function openInIxdar(b){const out=document.getElementById('launch-out');b.disabled=true;"
@@ -663,6 +699,7 @@ def launch_button(ticket_id):
     )
     return (
         f'<button class="button" onclick="openInIxdar(this)" title="{e(name)}">Open in Ixdar: {e(name)}</button>'
+        f'<span class="muted">{e(checked)}</span>'
         f'<pre id="launch-out" class="muted"></pre><script>{script}</script>'
     )
 

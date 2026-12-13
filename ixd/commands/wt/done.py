@@ -1,6 +1,7 @@
 """Verify a worktree's work and hand it to the user."""
 
 import fnmatch
+import hashlib
 import json
 import re
 import subprocess
@@ -8,7 +9,7 @@ import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, perf, review_gates, reuse, watertight, webbuild, worktree
+from ... import diagnostics, launch_check, perf, review_gates, reuse, watertight, webbuild, worktree
 from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
@@ -20,7 +21,7 @@ def done(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
 ) -> int:
-    """Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+    """Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed.
 
     First the ticket's record: every ticket needs a ``review-summary``; a ticket of kind ``bug``
     needs its ``incident`` (what went wrong and where) and an ``incident-check`` that re-runs the
@@ -72,9 +73,16 @@ def done(
     A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
     --add-verify-test GoldenFingerprintTest``) are run after the build and must pass with at least
     one test run, so a misspelt selector refuses instead of passing with "Tests run: 0". Tests
-    never stand in for the launch entry: every ticket needs one, so the user can see the work
-    with F5, and it is run exactly as F5 runs it, only headless, so a crash on that path is
-    caught here and never at the user's keyboard, and tmp/ must hold a screenshot.
+    never stand in for the launch entry: every ticket needs one (``<ID>: ...``, the entry the
+    review page's button opens), so the user can see the work with F5, and it is run exactly as
+    F5 runs it, only headless, so a crash on that path is caught here and never at the user's
+    keyboard. The run must show the change (``ixd wt launch-check`` runs this step alone): every
+    method the diff edits under ``src/main/java`` is probed and must be entered by the run, or be
+    excused by a definition-of-done line ``Launch does not run <Class.method>: <reason>``
+    (automation routes are excused by themselves); a diff with no changed method must open a
+    ``.dsl`` the change edits, or one importing it; an entry's ``-Dixdar.model`` must be the model
+    the scene loaded; and the screenshot is the run's own ``tmp/<branch>-launch.png``. The verdict
+    goes to ``tmp/<branch>-launch-check.txt``, which the review page shows beside that capture.
 
     The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
     <Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
@@ -97,9 +105,13 @@ def done(
     In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
     apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
     passes there) and a tmp/ that holds at least one file, the evidence the change works (a
-    rendered screenshot, or the output of the command run). It then marks the ticket REVIEW; there
-    is no build, no named tests, no benchmark and no launch entry. A ticket naming several
-    repositories is marked REVIEW by the first worktree `done` finishes, so run it in each.
+    rendered screenshot, or the output of the command run). There is no build, no named tests, no
+    benchmark and no launch entry there.
+
+    A ticket naming several repositories is checked in each: every worktree's pass is recorded in
+    its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
+    REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;
+    until then ``done`` names the worktrees still to run.
 
     After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
     output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
@@ -111,8 +123,8 @@ def done(
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, check reuse and duplicate blocks, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, "
-        f"check tmp/, mark REVIEW"
+        f"== done {branch}: sync, check reuse and duplicate blocks, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
+        f"and check it runs the change, mark REVIEW once every worktree of the ticket passed"
     )
     worktree.sync(path, branch, main_branch)
     require_ticket_record(path, branch)
@@ -135,13 +147,13 @@ def done(
     perf.check(path, branch, fresh_baseline=fresh_baseline)
     entry = require_launch_entry(path, branch)
     print(f"== launch entry: {entry.get('name')} (scene {entry.get('args')})")
-    shot = path / "tmp" / f"{branch}-launch.png"
-    shot.parent.mkdir(parents=True, exist_ok=True)
     started = time.time()
-    worktree.run_step("launch run", worktree.launch_command(path, entry, shot), path)
+    places = list(dict.fromkeys([path, *worktree.ticket_worktrees(branch)]))
+    ticket = worktree.ticket_for(branch) or {}
+    for line in launch_check.check(path, branch, entry, ticket, main_branch, places):
+        print(f"   {line}")
     require_scene_loaded(path, started)
-    require_screenshot(path, branch)
-    mark_review(branch)
+    mark_review(branch, path)
     return 0
 
 
@@ -194,7 +206,7 @@ def finish_without_maven(path, branch):
             f"and run `ixd wt done` again."
         )
     print(f"== evidence: {len(evidence)} file(s) under tmp/")
-    mark_review(branch)
+    mark_review(branch, path)
     return 0
 
 
@@ -437,33 +449,51 @@ def require_launch_entry(path, branch):
         return entry
     names = [str(one.get("name", "?")) for one in worktree.launch_entries(path)]
     raise SystemExit(
-        f"no .vscode/launch.json entry named {branch.upper()!r} or {branch.upper()}: ...; add one "
+        f"no .vscode/launch.json entry named {branch.upper()}: ...; add one "
         f"with `ixd wt launch-add {branch} --scene <id>` so the user can verify with F5.\n"
         f"entries present: {', '.join(names) or 'none'}"
     )
 
 
-def require_screenshot(path, branch):
-    """Refuse to mark a ticket when nothing under tmp/ shows the change working.
+def diff_digest(path):
+    """A digest of the worktree's change as it stands, so a recorded pass goes stale with any edit.
 
     :param path: the worktree directory
-    :param branch: its branch, named in the refusal
+    :return: the SHA-256 of its diff against its base, untracked files included
     """
-    shots = worktree.screenshots_under(path)
-    if not shots:
-        raise SystemExit(
-            f"{branch}: tmp/ holds no screenshot, so nothing verifies the change; the ticket is not "
-            f"marked. Capture one (run-scene --screenshot tmp/<name>.png, or the launch entry) and "
-            f"run `ixd wt done` again."
-        )
-    print(f"== screenshots: {len(shots)} under tmp/ (newest {shots[-1].relative_to(path)})")
+    _, _, base = worktree.resolve_worktree(str(path))
+    return hashlib.sha256(worktree.change_diff(path, base)[1].encode("utf-8")).hexdigest()
 
 
-def mark_review(branch):
-    """Move the branch's ticket to REVIEW, so the user knows it is ready to verify and land.
+def mark_review(branch, path):
+    """Record that this worktree passed, then move the ticket to REVIEW once every one of its worktrees has.
+
+    A ticket naming several repositories has a worktree in each, and each runs its own gates; the
+    pass is kept in ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is
+    marked only when every sibling worktree holds a pass for the diff it holds now.
 
     :param branch: the worktree's branch, whose upper-cased name is the ticket id
+    :param path: the worktree that just passed
     """
+    record = path / "tmp" / f"{branch}-done.json"
+    record.parent.mkdir(parents=True, exist_ok=True)
+    record.write_text(json.dumps({"diff": diff_digest(path), "time": time.time()}), encoding="utf-8")
+    pending = []
+    for other in worktree.ticket_worktrees(branch):
+        if other == path:
+            continue
+        passed = other / "tmp" / f"{branch}-done.json"
+        try:
+            current = json.loads(passed.read_text(encoding="utf-8")).get("diff") == diff_digest(other)
+        except (OSError, ValueError):
+            current = False
+        if not current:
+            pending.append(other)
+    if pending:
+        raise SystemExit(
+            f"{path} passed; the ticket is not marked until every worktree of it passes for the diff it "
+            f"holds now. Run `ixd wt done` in:\n" + "\n".join(f"  {other}" for other in pending)
+        )
     ticket = worktree.ticket_for(branch)
     if not ticket:
         print(f"== ticket: no {branch.upper()} in {worktree.TICKET_REPO}; everything else passed")

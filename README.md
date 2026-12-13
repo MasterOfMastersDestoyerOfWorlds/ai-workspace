@@ -115,9 +115,10 @@ uv run black ixd hooks
 | [`ixd wt clusters`](#ixd-wt-clusters) | List the change's hunks grouped by the edit they make, with the rest as unclustered. |
 | [`ixd wt commit`](#ixd-wt-commit) | Make one squashed commit of the whole diff on top of the main branch. |
 | [`ixd wt continue`](#ixd-wt-continue) | After the conflict markers are gone, finish the interrupted sync. |
-| [`ixd wt done`](#ixd-wt-done) | Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW. |
+| [`ixd wt done`](#ixd-wt-done) | Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed. |
 | [`ixd wt gates`](#ixd-wt-gates) | Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it. |
-| [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the worktree's .vscode/launch.json, keeping the file's comments. |
+| [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments. |
+| [`ixd wt launch-check`](#ixd-wt-launch-check) | Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change. |
 | [`ixd wt launch-list`](#ixd-wt-launch-list) | Print the launch entry names this worktree offers, with their scene arguments. |
 | [`ixd wt new`](#ixd-wt-new) | Create the worktree and branch off the main branch, seed it, and print the agent brief. |
 | [`ixd wt perf`](#ixd-wt-perf) | Run the ticket's perf-benchmarks in the worktree, compare with master's baseline, refuse a regression. |
@@ -582,7 +583,7 @@ refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 
 ### ixd wt done
 
-Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry, check tmp/, mark REVIEW.
+Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed.
 
 ```
 ixd wt done [WORKTREE_NAME] [--fresh-baseline]
@@ -638,9 +639,16 @@ REVIEW is a claim that the user can verify the work.
 A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
 --add-verify-test GoldenFingerprintTest``) are run after the build and must pass with at least
 one test run, so a misspelt selector refuses instead of passing with "Tests run: 0". Tests
-never stand in for the launch entry: every ticket needs one, so the user can see the work
-with F5, and it is run exactly as F5 runs it, only headless, so a crash on that path is
-caught here and never at the user's keyboard, and tmp/ must hold a screenshot.
+never stand in for the launch entry: every ticket needs one (``<ID>: ...``, the entry the
+review page's button opens), so the user can see the work with F5, and it is run exactly as
+F5 runs it, only headless, so a crash on that path is caught here and never at the user's
+keyboard. The run must show the change (``ixd wt launch-check`` runs this step alone): every
+method the diff edits under ``src/main/java`` is probed and must be entered by the run, or be
+excused by a definition-of-done line ``Launch does not run <Class.method>: <reason>``
+(automation routes are excused by themselves); a diff with no changed method must open a
+``.dsl`` the change edits, or one importing it; an entry's ``-Dixdar.model`` must be the model
+the scene loaded; and the screenshot is the run's own ``tmp/<branch>-launch.png``. The verdict
+goes to ``tmp/<branch>-launch-check.txt``, which the review page shows beside that capture.
 
 The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
 <Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
@@ -663,9 +671,13 @@ site's models page. Their refusals are listed together.
 In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
 apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
 passes there) and a tmp/ that holds at least one file, the evidence the change works (a
-rendered screenshot, or the output of the command run). It then marks the ticket REVIEW; there
-is no build, no named tests, no benchmark and no launch entry. A ticket naming several
-repositories is marked REVIEW by the first worktree `done` finishes, so run it in each.
+rendered screenshot, or the output of the command run). There is no build, no named tests, no
+benchmark and no launch entry there.
+
+A ticket naming several repositories is checked in each: every worktree's pass is recorded in
+its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
+REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;
+until then ``done`` names the worktrees still to run.
 
 After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
 output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
@@ -701,7 +713,7 @@ to see what ``wt done`` will say without moving a worktree that is already in RE
 
 ### ixd wt launch-add
 
-Add one entry to the worktree's .vscode/launch.json, keeping the file's comments.
+Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments.
 
 ```
 ixd wt launch-add --scene SCENE [WORKTREE_NAME] [--property PROPERTY] [--name NAME] [--heap HEAP]
@@ -711,13 +723,52 @@ The file is edited as JSONC, so comments a human left survive. The result is par
 written, so a broken edit never reaches disk. `ixd land` strips these entries before merging:
 they are verification aids, not part of the change.
 
+The entry goes to the worktree whose checkout holds the scenes: named from a ticket's
+cromwell_movie or ai-workspace worktree, it is written to that ticket's Ixdar worktree, and
+refused when the ticket has none. A scene id no ``@SceneAnnotation`` declares is refused. A
+``-Dixdar.model`` given to a scene that is no ``ModelScene`` (``model-load-canvas``) is refused,
+since that scene never loads it; a model scene given no model is warned about, since it shows
+its default model and ``wt done`` then passes only when the run executes the change.
+
 | argument | default | meaning |
 | --- | --- | --- |
 | `--scene` | required | scene id passed to IxdarWindow |
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--property` | — | JVM system property written as -DKEY=VALUE, repeatable |
 | `--name` | — | entry name, defaulting to "TICKET: scene" |
-| `--heap` | — | maximum JVM heap written as -Xmx<heap>, e.g. 14g for models past the default heap |
+| `--heap` | `4g` | maximum JVM heap written as -Xmx<heap>: 4g (the default) or 8g, the only sizes allowed |
+
+### ixd wt launch-check
+
+Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change.
+
+```
+ixd wt launch-check [WORKTREE_NAME] [--entry ENTRY] [--since SINCE] [--ticket TICKET]
+```
+
+The gate ``wt done`` runs after the build, alone; it never marks the ticket. The worktree must
+be built (``mvn -q compile``), since the probe reads the compiled classes.
+
+Every method holding a line the diff adds or edits under a module's ``src/main/java`` is
+instrumented (``ixdar.automation.ChangedMethodProbe``, attached by ``ixdar-cli launch
+--probe-changes``, one call at each method's entry and nothing else), and the launch run must
+enter each one. A method no scene can run (a CLI route, a helper only tests call) is excused
+by a definition-of-done line ``Launch does not run <Class.method>: <reason>``, or ``<Class>``
+for a whole class, and the reason is printed with it; code under ``ixdar/automation/`` (the
+routes ixdar-cli drives) is excused by itself, never the engine code a route calls. A diff with no changed method must have
+the entry open a ``.dsl`` the change adds or edits, in any of the ticket's worktrees, or one
+that imports such a file. An entry that sets ``-Dixdar.model`` must run a scene that loads that
+model (``health`` reports the file it loaded), so a scene that ignores the property refuses.
+The screenshot is the run's own ``tmp/<branch>-launch.png``; the verdict, with every probed
+method, is written to ``tmp/<branch>-launch-check.txt`` and the probe's rows to
+``tmp/<branch>-probe.tsv``.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
+| `--entry` | — | the launch entry to run, by exact name, instead of the one named after the ticket |
+| `--since` | — | read the change against this commit instead of the branch's base; with it the directory may be a detached copy, such as a scratch reproduction |
+| `--ticket` | — | the ticket whose definition of done applies, when the branch does not name it |
 
 ### ixd wt launch-list
 

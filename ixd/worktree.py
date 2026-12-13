@@ -74,7 +74,10 @@ BUILD_COMMAND = ["mvn", "-q", "compile"]
 
 
 def git(cwd, *args, check=True):
-    result = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True)
+    # UTF-8 whatever the locale: a cp1252 decoder dies on a diff's UTF-8 bytes and leaves stdout None.
+    result = subprocess.run(
+        ["git", "-C", str(cwd), *args], capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     if check and result.returncode != 0:
         raise SystemExit(f"git {' '.join(args)} failed in {cwd}:\n{result.stderr.strip()}")
     return result.stdout.strip()
@@ -939,23 +942,16 @@ def launch_entries(worktree):
 
 
 def entry_for_ticket(worktree, branch):
-    """The launch entry this ticket added: its name starts with the ticket id, or None."""
-    prefix = branch.upper()
+    """The launch entry this ticket added, the first named ``<ID>: ...``, or None.
+
+    The film site's "open in Ixdar" (cromwell_movie ``tools/film_models.py``) picks the same one,
+    so the button on the review page runs the entry ``wt done`` checked.
+    """
+    prefix = branch.upper() + ":"
     for entry in launch_entries(worktree):
-        name = str(entry.get("name", ""))
-        if name.upper() == prefix or name.upper().startswith(prefix + ":"):
+        if str(entry.get("name", "")).upper().startswith(prefix):
             return entry
     return None
-
-
-def entry_properties(entry):
-    """The ``key=value`` properties an entry adds beyond the standard vmArgs."""
-    standard = set(LAUNCH_VM_ARGS.split())
-    properties = []
-    for token in str(entry.get("vmArgs", "")).split():
-        if token.startswith("-D") and token not in standard and "=" in token:
-            properties.append(token[2:])
-    return properties
 
 
 def seed_environment(worktree):
@@ -1223,20 +1219,6 @@ def screenshots_under(worktree):
     return sorted(images, key=lambda path: path.stat().st_mtime)
 
 
-def launch_command(worktree, entry, screenshot):
-    """The command that runs a launch entry once and leaves its screenshot under tmp/.
-
-    Prefers ``ixdar-cli launch`` (TOOL-1), which runs the entry the way the user's F5 does; until
-    that command exists it falls back to ``run-scene`` with the entry's scene and properties,
-    which is headless and so does not exercise the desktop path."""
-    if cli_has_command(worktree, "launch"):
-        return ["uv", "run", "ixdar-cli", "launch", str(entry.get("name")), "--screenshot", str(screenshot)]
-    command = ["uv", "run", "ixdar-cli", "run-scene", "--scene", str(entry.get("args"))]
-    for prop in entry_properties(entry):
-        command += ["--property", prop]
-    return command + ["--screenshot", str(screenshot)]
-
-
 def sync(worktree, branch, main_branch):
     """Replay the worktree's uncommitted change onto the main branch and unpack it again.
 
@@ -1461,21 +1443,24 @@ def change_diff(worktree, base):
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
         # As in stage_all: git refuses an exclusion naming a path .gitignore already ignores (Ixdar's tmp/).
         ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", "tmp/"]).returncode == 0
-        for step in (
+        steps = (
             ["read-tree", "HEAD"],
             ["add", "-A", "--", ".", *([] if ignored else [":(exclude)tmp"])],
-        ):
-            subprocess.run(["git", "-C", str(worktree), *step], env=env, capture_output=True, check=True)
-        diff = subprocess.run(
             # Fixed prefixes: a user's diff.mnemonicPrefix would print c/ and i/ instead.
-            ["git", "-C", str(worktree), "diff", "--cached", "-M", "-U0", "--no-color"]
-            + ["--src-prefix=a/", "--dst-prefix=b/", start],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=True,
-        ).stdout
-    return start, diff
+            ["diff", "--cached", "-M", "-U0", "--no-color", "--src-prefix=a/", "--dst-prefix=b/", start],
+        )
+        for step in steps:
+            result = subprocess.run(
+                ["git", "-C", str(worktree), *step],
+                env=env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            if result.returncode != 0:
+                raise SystemExit(f"git {' '.join(step)} failed in {worktree}:\n{result.stderr.strip()}")
+    return start, result.stdout
 
 
 def sections_of(diff):
