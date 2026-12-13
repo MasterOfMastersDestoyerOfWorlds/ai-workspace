@@ -4,7 +4,7 @@
   "promptSuggestionEnabled": false,
   "env": {
     "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD": "1",
-    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet"
+    "CLAUDE_CODE_SUBAGENT_MODEL": "claude-opus-5-5"
   },
   "hooks": {
     "PreToolUse": [
@@ -44,6 +44,11 @@
           {
             "type": "command",
             "command": "uv run --project \"${CLAUDE_PROJECT_DIR}\" python \"${CLAUDE_PROJECT_DIR}/hooks/main_checkout_guard.py\"",
+            "timeout": 15
+          },
+          {
+            "type": "command",
+            "command": "uv run --project \"${CLAUDE_PROJECT_DIR}\" python \"${CLAUDE_PROJECT_DIR}/hooks/heap_guard.py\"",
             "timeout": 15
           }
         ]

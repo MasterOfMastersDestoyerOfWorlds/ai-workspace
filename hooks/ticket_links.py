@@ -37,12 +37,13 @@ TICKET_ID = re.compile(r"(?<![\w/\\.\-:@#])([A-Za-z]{2,12}-\d{1,5})(?![\w/\\\-]|
 PROTECTED = re.compile(
     r"(`+)(?:(?!\1).)+?\1|\[[^\]\n]*\]\([^)\n]*\)|\[[^\]\n]*\]\[[^\]\n]*\]|<[^>\n]+>|\b\w+://\S+"
 )
+SERVER_PORT = 8790
+# A review-page link already in the text, whose id still needs its page regenerated and the server up.
+OWN_PAGE_LINK = re.compile(rf"localhost:{SERVER_PORT}/([A-Za-z]{{2,12}}-\d{{1,5}})\.html")
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 # A page whose regeneration started less than this many seconds ago is not started again.
 REGENERATION_GRACE = 60
 STATE_MAX_AGE = 24 * 3600
-# The port the review pages are served on (http.server, started on first use).
-SERVER_PORT = 8790
 
 
 def page_path(ticket_id):
@@ -141,6 +142,9 @@ def link_line(line, cache):
     out, position = [], 0
     for protected in PROTECTED.finditer(line):
         out.append(TICKET_ID.sub(replace, line[position : protected.start()]))
+        # A link the assistant wrote itself to a review page still needs the page and the server.
+        for written in OWN_PAGE_LINK.finditer(protected.group(0)):
+            link_for(written.group(1), cache)
         out.append(protected.group(0))
         position = protected.end()
     out.append(TICKET_ID.sub(replace, line[position:]))

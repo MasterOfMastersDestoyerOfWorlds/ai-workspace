@@ -134,11 +134,13 @@ def panel(image_module, file, caption):
     return canvas
 
 
-def compose(branch, part=""):
+def compose(branch, part="", render=""):
     """Write ``tmp/<ID>-compare-<n>.png`` for each reference of the ticket.
 
     :param branch: the ticket's branch
     :param part: the part whose ``preview.png`` is the render; the first touched part when empty
+    :param render: an image file to use as the render instead of a part's ``preview.png`` (a path in
+        the worktree or absolute), for a ticket whose object is not a part under ``assets/parts``
     :return: the files written
     """
     try:
@@ -153,12 +155,18 @@ def compose(branch, part=""):
         raise SystemExit(f"{branch} has no worktree in cromwell_movie, so there is no render to compare")
     parts = touched_parts(root)
     chosen = part or (parts[0] if parts else "")
-    preview = root / "assets" / "parts" / chosen / "preview.png"
-    if not chosen or not preview.is_file():
-        raise SystemExit(
-            f"no render to put beside the reference: assets/parts/{chosen or '<part>'}/preview.png is missing "
-            f"(the part contract needs it; pass --part to name another part)"
-        )
+    if render:
+        preview = Path(render) if Path(render).is_absolute() else root / render
+        if not preview.is_file():
+            raise SystemExit(f"--render {render}: no such image in {root}")
+    else:
+        preview = root / "assets" / "parts" / chosen / "preview.png"
+        if not chosen or not preview.is_file():
+            raise SystemExit(
+                f"no render to put beside the reference: assets/parts/{chosen or '<part>'}/preview.png is "
+                f"missing (the part contract needs it; pass --part to name another part, or --render to "
+                f"name an image)"
+            )
     references, _, unresolved = all_references(branch, root)
     if unresolved:
         print(
@@ -174,7 +182,7 @@ def compose(branch, part=""):
     (root / "tmp").mkdir(exist_ok=True)
     for number, reference in enumerate(references, 1):
         left = panel(Image, reference, f"reference: {reference.name}")
-        right = panel(Image, preview, f"render: {preview.parent.name}/preview.png")
+        right = panel(Image, preview, f"render: {preview.parent.name}/{preview.name}")
         sheet = Image.new("RGB", (left.width + GAP + right.width, left.height), BACKGROUND)
         sheet.paste(left, (0, 0))
         sheet.paste(right, (left.width + GAP, 0))

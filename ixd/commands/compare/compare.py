@@ -7,7 +7,7 @@ from ...registry import CliOption, cli_command
 
 
 @cli_command
-def compare(ticket: Annotated[str, CliOption(positional=True)], part: str = "") -> int:
+def compare(ticket: Annotated[str, CliOption(positional=True)], part: str = "", render: str = "") -> int:
     """Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
 
     The ticket's references are the images named on ``references:`` lines of its definition of done
@@ -25,7 +25,8 @@ def compare(ticket: Annotated[str, CliOption(positional=True)], part: str = "") 
 
     :param ticket: the ticket or worktree name, such as ``dsl-79``
     :param part: the part whose preview is the render, defaulting to the first part the change touches
+    :param render: an image to use as the render instead of a part's ``preview.png``, for a whole object such as the Abbey whose parts live under ``assets/westminster/``; a path in the worktree or absolute
     """
-    for image in comparison.compose(ticket.strip().lower(), part):
+    for image in comparison.compose(ticket.strip().lower(), part, render):
         print(f"== wrote {image}")
     return 0

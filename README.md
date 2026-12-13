@@ -160,7 +160,7 @@ use, and the view switches to it.
 Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
 
 ```
-ixd compare TICKET [--part PART]
+ixd compare TICKET [--part PART] [--render RENDER]
 ```
 
 The ticket's references are the images named on ``references:`` lines of its definition of done
@@ -180,6 +180,7 @@ comparison image newer than ``source.glb``; ``ixd review`` shows these images fi
 | --- | --- | --- |
 | TICKET | required | the ticket or worktree name, such as ``dsl-79`` |
 | `--part` | — | the part whose preview is the render, defaulting to the first part the change touches |
+| `--render` | — | an image to use as the render instead of a part's ``preview.png``, for a whole object such as the Abbey whose parts live under ``assets/westminster/``; a path in the worktree or absolute |
 
 ## docs
 
@@ -206,7 +207,7 @@ come from the same decorators the CLI itself is built from, so neither can drift
 Merge a worktree's change into the main branch and clean up after it.
 
 ```
-ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO]
+ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run]
 ```
 
 Once landed, a ``landed`` line goes to the workspace event log (``ixd/events.py``), which the
@@ -250,8 +251,20 @@ for routes that now exist.
 
 A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
 checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
-naming several repositories has one worktree in each: land each (by name for the first, by
-worktree path for the others); the ticket is marked DONE only when the last of them lands.
+naming several repositories has one worktree in each, and one run lands all of them: every
+pre-merge step (the interrupted-sync finish, sync, launch-entry strip, the main-checkout
+check, squash) runs for every worktree first, so a refusal in one repository, named with its
+reason, leaves none merged. Then each main branch is fast-forwarded, the repository the
+others build on first (Ixdar before cromwell_movie); when a later fast-forward fails, the ones
+already done are moved back (``git reset --keep``, so uncommitted edits in a main checkout
+survive). Then every worktree and branch is removed, the ticket is marked DONE once, and each
+main checkout is rebuilt. Pointed at the one worktree a ticket has left, it lands that one.
+A stacked worktree (``--force``) lands alone.
+
+``--dry-run`` reads everything and changes nothing: for each worktree it prints the branch,
+its distance from the main branch, the files changed, the launch entries a land would strip,
+any main-checkout edits that would block the fast-forward, then the steps in the order a land
+would run them. A sync's conflicts cannot be known without syncing, so it does not name them.
 
 A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
 ``--force``: then the worktree comes off its stack and lands as one commit holding every
@@ -274,6 +287,7 @@ the same way, without merging anything: for a base a ``--force`` land did not re
 | `--no-mark` | off | leave the ticket's status alone instead of marking it DONE |
 | `--force` | off | land a stacked worktree together with the unlanded bases it sits on |
 | `--folded-into` | — | the branch this worktree's work already landed inside; retire it, merge nothing |
+| `--dry-run` | off | print what a land of this ticket would do in every repository, and change nothing |
 
 ## ninfer
 
@@ -484,8 +498,10 @@ An ``archived`` line goes to the workspace event log (``ixd/events.py``), which 
 session sees on its next prompt.
 
 A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
-naming several repositories has one worktree in each: archive each (the others by worktree
-path); the ticket is marked ARCHIVED only when the last of them is gone.
+naming several repositories has one worktree in each, and one run archives all of them: every
+worktree is checked (tag free, something to archive) before any is committed, so a refusal in
+one repository, named with its reason, leaves all as they were. The ticket is marked ARCHIVED
+once.
 
 Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
 tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
