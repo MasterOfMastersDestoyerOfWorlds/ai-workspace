@@ -1459,7 +1459,12 @@ def change_diff(worktree, base):
     start = change_start(worktree, base)
     with tempfile.TemporaryDirectory() as scratch:
         env = {**os.environ, "GIT_INDEX_FILE": str(Path(scratch) / "index")}
-        for step in (["read-tree", "HEAD"], ["add", "-A", "--", ".", ":(exclude)tmp"]):
+        # As in stage_all: git refuses an exclusion naming a path .gitignore already ignores (Ixdar's tmp/).
+        ignored = subprocess.run(["git", "-C", str(worktree), "check-ignore", "-q", "tmp/"]).returncode == 0
+        for step in (
+            ["read-tree", "HEAD"],
+            ["add", "-A", "--", ".", *([] if ignored else [":(exclude)tmp"])],
+        ):
             subprocess.run(["git", "-C", str(worktree), *step], env=env, capture_output=True, check=True)
         diff = subprocess.run(
             # Fixed prefixes: a user's diff.mnemonicPrefix would print c/ and i/ instead.

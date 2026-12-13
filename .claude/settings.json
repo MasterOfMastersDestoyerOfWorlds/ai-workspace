@@ -217,6 +217,8 @@
       "Bash(ixd wt *)",
       "Bash(ixd stats*)",
       "Bash(ixd docs*)",
+      "Bash(uv run ixdar-cli gen-docs*)",
+      "Bash(cd * && uv run ixdar-cli gen-docs*)",
       "Bash(ixd --help*)",
       "Bash(uv run ixd wt *)",
       "Bash(uv run ixd stats*)",
