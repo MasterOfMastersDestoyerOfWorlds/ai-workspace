@@ -10,18 +10,12 @@ from ...registry import CliOption, cli_command
 def compare(ticket: Annotated[str, CliOption(positional=True)], part: str = "", render: str = "") -> int:
     """Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
 
-    The ticket's references are the images named on ``references:`` lines of its definition of done
-    (``generate_board.py update ID --append-definition-of-done "references: assets/refs/a.jpg,
-    assets/refs/b.png"``), every file its change adds under a ``refs/`` or ``reference/`` folder,
-    and the ``concept.png`` of a Trellis part. The render is the part's ``preview.png`` (three
-    views); the two are scaled to one height and captioned with their file names, one image per
-    reference, in the ticket's cromwell_movie worktree. No pose matching is attempted: it puts the
-    two pictures next to each other so the first look the user takes is already on the page.
-
-    ``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) and no
-    comparison image newer than ``source.glb``; ``ixd review`` shows these images first, with
-    ``concept.png`` beside the mesh it produced. Needs Pillow (``uv tool install --editable .
-    --reinstall`` after pulling).
+    The references are the images on ``references:`` lines of the definition of done, files the
+    change adds under a ``refs/`` or ``reference/`` folder, and a Trellis part's ``concept.png``;
+    the render is the part's three-view ``preview.png``. Both are scaled to one height and captioned,
+    one image per reference, in the ticket's cromwell_movie worktree, with no pose matching.
+    ``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) or no
+    comparison newer than ``source.glb``; ``ixd review`` shows these images first.
 
     :param ticket: the ticket or worktree name, such as ``dsl-79``
     :param part: the part whose preview is the render, defaulting to the first part the change touches

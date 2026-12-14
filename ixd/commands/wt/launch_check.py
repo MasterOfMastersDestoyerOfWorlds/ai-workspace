@@ -17,22 +17,12 @@ def launch_check(
 ) -> int:
     """Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change.
 
-    The gate ``wt done`` runs after the build, alone; it never marks the ticket. The worktree must
-    be built (``mvn -q compile``), since the probe reads the compiled classes.
-
-    Every method holding a line the diff adds or edits under a module's ``src/main/java`` is
-    instrumented (``ixdar.automation.ChangedMethodProbe``, attached by ``ixdar-cli launch
-    --probe-changes``, one call at each method's entry and nothing else), and the launch run must
-    enter each one. A method no scene can run (a CLI route, a helper only tests call) is excused
-    by a definition-of-done line ``Launch does not run <Class.method>: <reason>``, or ``<Class>``
-    for a whole class, and the reason is printed with it; code under ``ixdar/automation/`` (the
-    routes ixdar-cli drives) is excused by itself, never the engine code a route calls. A diff with no changed method must have
-    the entry open a ``.dsl`` the change adds or edits, in any of the ticket's worktrees, or one
-    that imports such a file. An entry that sets ``-Dixdar.model`` must run a scene that loads that
-    model (``health`` reports the file it loaded), so a scene that ignores the property refuses.
-    The screenshot is the run's own ``tmp/<branch>-launch.png``; the verdict, with every probed
-    method, is written to ``tmp/<branch>-launch-check.txt`` and the probe's rows to
-    ``tmp/<branch>-probe.tsv``.
+    The gate ``wt done`` runs after the build, alone; it never marks the ticket, and needs a built
+    worktree. The run must enter every method the diff changes under ``src/main/java`` (unless the
+    definition of done says ``Launch does not run <Class.method>: <reason>``), open a changed
+    ``.dsl`` when no method changed, and load the ``-Dixdar.model`` it sets. The screenshot is
+    ``tmp/<branch>-launch.png``, the verdict ``tmp/<branch>-launch-check.txt``, the probe's rows
+    ``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param entry: the launch entry to run, by exact name, instead of the one named after the ticket

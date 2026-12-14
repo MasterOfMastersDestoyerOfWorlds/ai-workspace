@@ -16,37 +16,16 @@ def new(
 ) -> int:
     """Create the worktree and branch off the main branch, seed it, and print the agent brief.
 
-    The repository comes from the ticket: its ``repo`` field (``generate_board.py update ID --repo
-    cromwell_movie``) names the repository under REPO_HOME whose ``.claude/worktrees/<ticket>`` gets
-    the worktree, so work on a cromwell_movie ticket never edits that repository's main checkout.
-    A ticket naming several repositories gets a worktree in each, all on a branch of the ticket's
-    name; the brief lists them all. ``--repo`` overrides the ticket (repeat it for several), and a
-    name with no ticket falls back to Ixdar. Every repository is checked before any worktree is
-    made, so a missing one leaves nothing behind. When some of a ticket's repositories already have
-    its worktree (a ticket that gained a repository), those are kept and only the missing ones are
-    made.
-
-    The branch takes the ticket's name, which is how `ixd wt done` and `ixd land` find the ticket to
-    mark. The virtualenv is created up front so an agent's first command is not a cold install, and
-    when difftastic is installed it becomes the repository's ``git difftool``, so a reformatted or
-    rewrapped line reads as unchanged there. The
-    brief that is printed is everything an agent needs to start: the repository and worktree
-    path(s) to edit in, the ticket file, the verbs, and what is denied.
-
-    When the ticket names papers (cite keys such as ``L03`` or ``LCK21a`` in its title, description,
-    definition of done or ``cite-keys`` field, or an author and year such as "Liepa 2003"), the brief
-    ends with every file, class and method whose comments or Javadoc cite each paper, and the
-    section each cites, so the agent starts from what already implements the paper.
-
-    With ``--base`` the worktree is stacked on another worktree's branch instead: it starts from that
-    branch's tip, and `sync`, `commit` and `done` replay onto the base rather than the main branch,
-    so its diff is only its own change. The base's change must be committed (`ixd wt commit`) for
-    the stacked worktree to see it. Once the base lands and its branch is gone, the stacked worktree
-    replays onto the main branch again; `ixd land` refuses it while the base is still unlanded.
+    The worktree goes in ``.claude/worktrees/<ticket>`` of each repository the ticket's ``repo``
+    field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
+    ``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
+    leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
+    up front, and difftastic, when installed, becomes the ``git difftool``. The brief lists the
+    worktree paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
 
     :param ticket: worktree and branch name, usually the ticket id such as craw-27
     :param repo: repository under REPO_HOME that gets the worktree, repeatable; default the ticket's repo
-    :param base: stack on this worktree branch instead of the main branch
+    :param base: stack on this worktree branch instead of the main branch; sync, commit and done replay onto it, and it sees only the base's committed work (ixd wt commit)
     """
     name = ticket.strip().lower()
     if not worktree.WORKTREE_NAME.match(name):

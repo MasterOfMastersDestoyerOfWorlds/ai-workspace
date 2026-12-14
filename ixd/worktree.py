@@ -1097,7 +1097,8 @@ def brief_text(worktree, branch, main_branch):
         '          <what it shows now>; tmp/<capture>.png"; `wt done` refuses a bug without it',
         f"measure:  every before/after number you record goes in tmp/{branch}-measurements.json, which `ixd review`",
         '          renders: {"measurements": [{"suite", "item", "metric", "unit", "before", "after",',
-        '          "lower_is_better": true|false|null, "note"}], "tests": {"command", "run", "failed"}}',
+        '          "lower_is_better": true|false|null, "note"}], "tests": {"command", "run", "failed"},',
+        '          "tolerance_percent": 0, "notes"}; before/after are numbers, or strings compared for equality',
         "never:    ixd land (the user alone merges), raw git writes, editing files through the shell",
     ]
     return "\n".join(lines)

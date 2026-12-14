@@ -34,82 +34,23 @@ def land(
 ) -> int:
     """Merge a worktree's change into the main branch and clean up after it.
 
-    Once landed, a ``landed`` line goes to the workspace event log (``ixd/events.py``), which the
-    ``land_events`` hook shows every Claude session on its next prompt.
-
-    Six steps, each refusing to continue on failure. Replay the change onto the current main branch.
-    Remove every .vscode/launch.json entry named after a ticket (``PATCH-117: quad-layout``), the
-    F5 verification aids ``wt launch-add`` writes, while other launch.json changes, such as a new
-    scene's entry, land. Squash the diff into one commit. Fast-forward the main checkout, then
-    record the benchmark times the worktree's last ``wt perf`` or ``wt done`` measured
-    (``tmp/<branch>-perf.json``) as master's baseline in ``<ticket store>/perf/``, per selector its
-    mean, noise, runs, machine, date and the landed commit, skipping a benchmark whose reached code
-    differs from what was measured; ``wt perf`` then reuses it instead of running master. Remove
-    the worktree and its branch. Mark the branch's ticket DONE, which happens after the removal so
-    the ticket CLI's unmerged-worktree guard sees the landed state.
-
-    Every VS Code window that shows the worktree is closed and the worktree folder is deleted,
-    always (``ixd/editor.py``). Run from a VS Code terminal, which may be that window's own, the
-    close would kill land, so land finishes everything else first and hands the close and the
-    deletion to a detached process that waits for land to exit; it logs to ``land-cleanup.log``
-    beside the event log and records a ``cleaned up`` event with the outcome. Run from anywhere
-    else, the windows are closed before the removal. A window with unsaved files asks before it
-    closes. Where windows cannot be closed (no Win32 and no Hyprland), the window is switched to the
-    main checkout with ``code -r`` instead, when that will reach it.
-
-    If git cannot delete the folder because the editor keeps writing into it, the land goes on:
-    git's record of the worktree is dropped, and the branch, the DONE mark and the rebuild still
-    happen; the folder is deleted at the end.
-
-    Run on a folder git no longer has a worktree for (already landed, but an editor kept writing
-    into it, or the shell still sits in the deleted directory), it finishes the cleanup: a branch
-    already in the main branch is deleted, its ticket marked DONE, VS Code moved off, folder deleted.
-
-    A sync that stopped on conflicts is finished here when the markers are gone, so resolving the
-    files and running this one command is the whole recovery; it refuses, naming the files, while
-    any marker remains.
-
-    The main checkout is then recompiled: the VS Code Java extension does not notice files git
-    changed underneath it, so the next F5 would otherwise run pre-merge classes and answer HTTP 404
-    for routes that now exist.
-
-    A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
-    checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
-    naming several repositories has one worktree in each, and one run lands all of them: every
-    pre-merge step (the interrupted-sync finish, sync, launch-entry strip, the main-checkout
-    check, squash) runs for every worktree first, so a refusal in one repository, named with its
-    reason, leaves none merged. Then each main branch is fast-forwarded, the repository the
-    others build on first (Ixdar before cromwell_movie); when a later fast-forward fails, the ones
-    already done are moved back (``git reset --keep``, so uncommitted edits in a main checkout
-    survive). Then every worktree and branch is removed, the ticket is marked DONE once, and each
-    main checkout is rebuilt. Pointed at the one worktree a ticket has left, it lands that one.
-    A stacked worktree (``--force``) lands alone.
-
-    ``--dry-run`` reads everything and changes nothing: for each worktree it prints the branch,
-    its distance from the main branch, the files changed, the launch entries a land would strip,
-    any main-checkout edits that would block the fast-forward, then the steps in the order a land
-    would run them. A sync's conflicts cannot be known without syncing, so it does not name them.
-
-    A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
-    ``--force``: then the worktree comes off its stack and lands as one commit holding every
-    unlanded base under it, for when the top of a stack already carries all of its bases' work.
-    Each base is then tagged ``folded/<name>`` at its tip, its worktree and branch are removed, and
-    its ticket is marked DONE with a note naming the ticket it landed inside. It refuses while a
-    base's worktree has uncommitted changes, which the land would leave behind.
-
-    ``--folded-into <branch>`` retires a worktree whose work already landed inside another one,
-    the same way, without merging anything: for a base a ``--force`` land did not retire.
+    Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
+    fast-forward the main checkout, record the measured benchmark times as master's baseline, close
+    VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
+    landed event and recompile the main checkout. A ticket with worktrees in several repositories
+    lands in all of them or in none. Run again after resolving a stopped sync's conflicts, or on a
+    folder already landed, it finishes the job. A stacked worktree refuses unless ``--force``.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param message: override the commit message entirely, instead of building it from the ticket
     :param body: commit body: the subject alone, the ticket's changes-made bullets, or its description
-    :param keep_launch: keep the ticket-named launch.json entries instead of removing them
+    :param keep_launch: keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them
     :param keep_worktree: merge but leave the worktree and branch in place
-    :param no_build: skip recompiling the main checkout after the merge
+    :param no_build: skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes
     :param no_mark: leave the ticket's status alone instead of marking it DONE
-    :param force: land a stacked worktree together with the unlanded bases it sits on
-    :param folded_into: the branch this worktree's work already landed inside; retire it, merge nothing
-    :param dry_run: print what a land of this ticket would do in every repository, and change nothing
+    :param force: land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE
+    :param folded_into: the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing
+    :param dry_run: print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing
     """
     leftover = worktree.leftover_directory(worktree_name)
     if leftover is not None:

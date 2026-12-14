@@ -16,28 +16,12 @@ def watertight(
 ) -> int:
     """Build each output of the changed production DSLs headless and refuse any that is not a closed solid.
 
-    The same gate ``wt done`` runs right after the diagnostics, duplicate-block and reuse checks and
-    before the build: the film's meshes are closed solids, so a ``.dsl`` the ticket adds or edits
-    under ``assets/`` or ``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's
-    cromwell_movie worktree when this is the Ixdar one, and the other way round) must have no
-    output with a boundary edge or a non-manifold edge. Ixdar's own DSLs, fixtures and demos are
-    not production and are not checked.
-
-    The outputs are the statements named ``out_<material>``, the geometry each ``export_mesh``
-    writes and a ``final`` that does not just pass an ``out_`` on; a file with none has its last
-    statement. Each is built with ``ixdar-cli mesh-dsl --node`` in a ``mesh-viewer`` scene and
-    counted by ``ixdar-cli mesh-topology``; no second counter exists. The scene runs in the
-    ticket's Ixdar worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a
-    detached checkout of Ixdar's master that ixd creates, builds and keeps.
-
-    An output is exempt only when its DSL marks it open and says why, in a comment on the output's
-    line or on the comment line directly above it::
-
-        out_flag = transform_geometry(geometry=sheet.geometry)  # open: a flag is one sheet by design
-
-    For an ``export_mesh`` the marker may sit on the export line or on the exported node's line.
-    ``# open`` or ``# open:`` with no reason, or one word, is refused. The output lists every
-    exemption with its reason. Refusal names the file, the line, the node and the counts.
+    The same gate ``wt done`` runs: every output (``out_<material>``, ``final``, each ``export_mesh``)
+    of a ``.dsl`` the ticket changes under cromwell_movie's ``assets/`` or ``dsl/`` is counted by
+    ``ixdar-cli mesh-topology`` and must have no boundary or non-manifold edge. An output is exempt
+    when its DSL line, or the comment line above, says ``# open: <reason>``. The scene runs in the
+    ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.claude/worktrees/.watertight``.
+    A refusal names the file, line, node and counts; the rules are in ``ixd/watertight.py``.
 
     :param worktree_name: worktree path or bare name whose changed DSLs are checked, defaulting to the one holding the current directory
     :param file: a ``.dsl`` file to check instead of the worktree's changed ones, whether or not it is production (repeatable)

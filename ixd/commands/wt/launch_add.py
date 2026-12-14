@@ -20,16 +20,10 @@ def launch_add(
 ) -> int:
     """Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments.
 
-    The file is edited as JSONC, so comments a human left survive. The result is parsed before it is
-    written, so a broken edit never reaches disk. `ixd land` strips these entries before merging:
-    they are verification aids, not part of the change.
-
-    The entry goes to the worktree whose checkout holds the scenes: named from a ticket's
-    cromwell_movie or ai-workspace worktree, it is written to that ticket's Ixdar worktree, and
-    refused when the ticket has none. A scene id no ``@SceneAnnotation`` declares is refused. A
-    ``-Dixdar.model`` given to a scene that is no ``ModelScene`` (``model-load-canvas``) is refused,
-    since that scene never loads it; a model scene given no model is warned about, since it shows
-    its default model and ``wt done`` then passes only when the run executes the change.
+    The file is edited as JSONC and parsed before it is written. `ixd land` strips these entries:
+    they are verification aids. From a ticket's cromwell_movie or ai-workspace worktree the entry
+    goes to its Ixdar worktree. Refuses an undeclared scene id, and ``ixdar.model`` for a scene that
+    is no ``ModelScene``; warns when a model scene gets no model.
 
     :param scene: scene id passed to IxdarWindow
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory

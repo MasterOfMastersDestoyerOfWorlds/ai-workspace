@@ -12,18 +12,11 @@ CHANGED_FILE_LINES = 40
 def status(worktree_name: Annotated[str, CliOption(positional=True)] = "") -> int:
     """Show the branch, its refs, the changed files, added diagnostics, cited papers, and the last agent note.
 
-    This is what a relaunched agent reads instead of a hand-written brief. The note is the closing
-    prose of the transcript whose tool calls actually worked in this worktree, so an agent picking
-    the work up learns what was built and what was left. Refs are the published and archived
-    copies of the branch (``origin/<branch>``, ``archive/<branch>``), so nobody reaches for the
-    denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters,
-    probes and the images, videos and meshes added outside ``tmp/`` that ``wt done`` refuses unless
-    the ticket's definition of done names them. Papers are the
-    files, classes and methods whose comments cite each paper the ticket names, with the section,
-    the same list ``wt new`` puts in the brief.
-
-    The worktree and its repository come from the ticket's ``repo`` field, as for every ``ixd wt``
-    command; a ticket naming several repositories lists the others on an ``also:`` line.
+    What a relaunched agent reads instead of a hand-written brief. The note is the closing prose of
+    the transcript that worked in this worktree. Refs are ``origin/<branch>`` and
+    ``archive/<branch>``. Diagnostics are what ``wt done`` refuses unless the definition of done
+    names them: log lines, counters, probes, and media outside ``tmp/``. Papers are the code citing
+    each paper the ticket names. A ticket's worktrees in other repositories are on an ``also:`` line.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     """

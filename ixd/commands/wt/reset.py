@@ -11,16 +11,11 @@ from ...registry import CliOption, cli_command
 def reset(worktree_name: Annotated[str, CliOption(positional=True)]) -> int:
     """Snapshot the whole uncommitted change, then reset the worktree to the commit it sits on.
 
-    For starting a ticket over from a clean tree without losing anything: the change, new files
-    included, is saved as a snapshot first, and the reset only runs once that snapshot is
-    confirmed to hold exactly the current files. Then tracked files go back to the branch's
-    commit (master, for a worktree that has not committed) and untracked files are removed.
-    Ignored files (``tmp/``, ``target/``) stay, so diagnostics and logs survive.
-    ``ixd wt restore <name> <n> <path>`` brings back any file or directory from the printed
-    snapshot.
-
-    Refuses when the branch has commits of its own (their work is not in the uncommitted change,
-    and a reset would not take the tree to master) or when a sync is in progress.
+    For starting a ticket over without losing anything: the reset runs only once a snapshot holding
+    exactly the current files is confirmed. Tracked files go back to the branch's commit, untracked
+    ones are removed, ignored ones (``tmp/``, ``target/``) stay. ``ixd wt restore <name> <n>
+    <path>`` brings back anything from the printed snapshot. Refuses when the branch has commits of
+    its own or a sync is in progress.
 
     :param worktree_name: worktree path or bare name
     """

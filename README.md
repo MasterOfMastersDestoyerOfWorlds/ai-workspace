@@ -115,7 +115,7 @@ uv run black ixd hooks
 | [`ixd wt clusters`](#ixd-wt-clusters) | List the change's hunks grouped by the edit they make, with the rest as unclustered. |
 | [`ixd wt commit`](#ixd-wt-commit) | Make one squashed commit of the whole diff on top of the main branch. |
 | [`ixd wt continue`](#ixd-wt-continue) | After the conflict markers are gone, finish the interrupted sync. |
-| [`ixd wt done`](#ixd-wt-done) | Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed. |
+| [`ixd wt done`](#ixd-wt-done) | Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass. |
 | [`ixd wt gates`](#ixd-wt-gates) | Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it. |
 | [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments. |
 | [`ixd wt launch-check`](#ixd-wt-launch-check) | Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change. |
@@ -164,18 +164,12 @@ Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, th
 ixd compare TICKET [--part PART] [--render RENDER]
 ```
 
-The ticket's references are the images named on ``references:`` lines of its definition of done
-(``generate_board.py update ID --append-definition-of-done "references: assets/refs/a.jpg,
-assets/refs/b.png"``), every file its change adds under a ``refs/`` or ``reference/`` folder,
-and the ``concept.png`` of a Trellis part. The render is the part's ``preview.png`` (three
-views); the two are scaled to one height and captioned with their file names, one image per
-reference, in the ticket's cromwell_movie worktree. No pose matching is attempted: it puts the
-two pictures next to each other so the first look the user takes is already on the page.
-
-``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) and no
-comparison image newer than ``source.glb``; ``ixd review`` shows these images first, with
-``concept.png`` beside the mesh it produced. Needs Pillow (``uv tool install --editable .
---reinstall`` after pulling).
+The references are the images on ``references:`` lines of the definition of done, files the
+change adds under a ``refs/`` or ``reference/`` folder, and a Trellis part's ``concept.png``;
+the render is the part's three-view ``preview.png``. Both are scaled to one height and captioned,
+one image per reference, in the ticket's cromwell_movie worktree, with no pose matching.
+``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) or no
+comparison newer than ``source.glb``; ``ixd review`` shows these images first.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -195,7 +189,8 @@ ixd docs [--check]
 
 README.md gets a table and one section per command, between the generated-region markers, so the
 prose around it survives. HELP.md gets every parser's help exactly as a terminal prints it. Both
-come from the same decorators the CLI itself is built from, so neither can drift.
+come from the same decorators the CLI itself is built from, so neither can drift. Refuses, and
+writes nothing, while any command's help runs past 10 lines.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -211,84 +206,25 @@ Merge a worktree's change into the main branch and clean up after it.
 ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run]
 ```
 
-Once landed, a ``landed`` line goes to the workspace event log (``ixd/events.py``), which the
-``land_events`` hook shows every Claude session on its next prompt.
-
-Six steps, each refusing to continue on failure. Replay the change onto the current main branch.
-Remove every .vscode/launch.json entry named after a ticket (``PATCH-117: quad-layout``), the
-F5 verification aids ``wt launch-add`` writes, while other launch.json changes, such as a new
-scene's entry, land. Squash the diff into one commit. Fast-forward the main checkout, then
-record the benchmark times the worktree's last ``wt perf`` or ``wt done`` measured
-(``tmp/<branch>-perf.json``) as master's baseline in ``<ticket store>/perf/``, per selector its
-mean, noise, runs, machine, date and the landed commit, skipping a benchmark whose reached code
-differs from what was measured; ``wt perf`` then reuses it instead of running master. Remove
-the worktree and its branch. Mark the branch's ticket DONE, which happens after the removal so
-the ticket CLI's unmerged-worktree guard sees the landed state.
-
-Every VS Code window that shows the worktree is closed and the worktree folder is deleted,
-always (``ixd/editor.py``). Run from a VS Code terminal, which may be that window's own, the
-close would kill land, so land finishes everything else first and hands the close and the
-deletion to a detached process that waits for land to exit; it logs to ``land-cleanup.log``
-beside the event log and records a ``cleaned up`` event with the outcome. Run from anywhere
-else, the windows are closed before the removal. A window with unsaved files asks before it
-closes. Where windows cannot be closed (no Win32 and no Hyprland), the window is switched to the
-main checkout with ``code -r`` instead, when that will reach it.
-
-If git cannot delete the folder because the editor keeps writing into it, the land goes on:
-git's record of the worktree is dropped, and the branch, the DONE mark and the rebuild still
-happen; the folder is deleted at the end.
-
-Run on a folder git no longer has a worktree for (already landed, but an editor kept writing
-into it, or the shell still sits in the deleted directory), it finishes the cleanup: a branch
-already in the main branch is deleted, its ticket marked DONE, VS Code moved off, folder deleted.
-
-A sync that stopped on conflicts is finished here when the markers are gone, so resolving the
-files and running this one command is the whole recovery; it refuses, naming the files, while
-any marker remains.
-
-The main checkout is then recompiled: the VS Code Java extension does not notice files git
-changed underneath it, so the next F5 would otherwise run pre-merge classes and answer HTTP 404
-for routes that now exist.
-
-A bare name finds the worktree in the repository the ticket's ``repo`` field names (the main
-checkout it merges into is that repository's, cromwell_movie's for a model ticket). A ticket
-naming several repositories has one worktree in each, and one run lands all of them: every
-pre-merge step (the interrupted-sync finish, sync, launch-entry strip, the main-checkout
-check, squash) runs for every worktree first, so a refusal in one repository, named with its
-reason, leaves none merged. Then each main branch is fast-forwarded, the repository the
-others build on first (Ixdar before cromwell_movie); when a later fast-forward fails, the ones
-already done are moved back (``git reset --keep``, so uncommitted edits in a main checkout
-survive). Then every worktree and branch is removed, the ticket is marked DONE once, and each
-main checkout is rebuilt. Pointed at the one worktree a ticket has left, it lands that one.
-A stacked worktree (``--force``) lands alone.
-
-``--dry-run`` reads everything and changes nothing: for each worktree it prints the branch,
-its distance from the main branch, the files changed, the launch entries a land would strip,
-any main-checkout edits that would block the fast-forward, then the steps in the order a land
-would run them. A sync's conflicts cannot be known without syncing, so it does not name them.
-
-A worktree stacked on branches that have not landed (``wt new --base``) is refused, unless
-``--force``: then the worktree comes off its stack and lands as one commit holding every
-unlanded base under it, for when the top of a stack already carries all of its bases' work.
-Each base is then tagged ``folded/<name>`` at its tip, its worktree and branch are removed, and
-its ticket is marked DONE with a note naming the ticket it landed inside. It refuses while a
-base's worktree has uncommitted changes, which the land would leave behind.
-
-``--folded-into <branch>`` retires a worktree whose work already landed inside another one,
-the same way, without merging anything: for a base a ``--force`` land did not retire.
+Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
+fast-forward the main checkout, record the measured benchmark times as master's baseline, close
+VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
+landed event and recompile the main checkout. A ticket with worktrees in several repositories
+lands in all of them or in none. Run again after resolving a stopped sync's conflicts, or on a
+folder already landed, it finishes the job. A stacked worktree refuses unless ``--force``.
 
 | argument | default | meaning |
 | --- | --- | --- |
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `-m`, `--message` | — | override the commit message entirely, instead of building it from the ticket |
 | `--body` `none` \| `changes` \| `description` | `none` | commit body: the subject alone, the ticket's changes-made bullets, or its description |
-| `--keep-launch` | off | keep the ticket-named launch.json entries instead of removing them |
+| `--keep-launch` | off | keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them |
 | `--keep-worktree` | off | merge but leave the worktree and branch in place |
-| `--no-build` | off | skip recompiling the main checkout after the merge |
+| `--no-build` | off | skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes |
 | `--no-mark` | off | leave the ticket's status alone instead of marking it DONE |
-| `--force` | off | land a stacked worktree together with the unlanded bases it sits on |
-| `--folded-into` | — | the branch this worktree's work already landed inside; retire it, merge nothing |
-| `--dry-run` | off | print what a land of this ticket would do in every repository, and change nothing |
+| `--force` | off | land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE |
+| `--folded-into` | — | the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing |
+| `--dry-run` | off | print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing |
 
 ## ninfer
 
@@ -327,72 +263,16 @@ Open a ticket's page in the browser and its worktree in VS Code, or pick one in 
 ixd review [TICKET] [--no-editor] [--page-only]
 ```
 
-The page answers why, what, where and how fast before any diff is opened, in this order. For a
-film ticket the first section is the reference comparison: the ``ixd compare`` images (reference
-beside render) and each Trellis part's ``concept.png`` beside the mesh it produced. When any
-link on the page does not resolve (a file that is gone, a film-site route that does not answer)
-an alert listing them comes first of all, and ``ixd review`` prints the REVIEW list's problems
-(a ticket in the store but not in the menu, in REVIEW with no worktree or an empty diff):
-
-- Open decisions: the ticket's unresolved ``unknowns``, in a highlighted box.
-- What the user asked: the ticket's ``user-messages``, the user's own words that asked for it,
-  verbatim (``generate_board.py create`` requires one and checks it against the transcripts).
-- Context: the ticket's ``review-summary`` (what changed and why it is needed, at most 50
-  words in 3 sentences, which ``generate_board.py`` enforces; set with ``generate_board.py update ID
-  --review-summary @FILE``; a highlighted box says so when it is missing), the repo-plan phase
-  the description names, the branch this worktree is stacked on and the open tickets stacked
-  on it (links to their review pages), blocked-by / blocks, and the rulings paragraph.
-- Boundaries that changed: .java classes added, deleted and moved (old -> new package), and
-  public/protected declarations the diff adds or removes. The diff runs from the change's
-  start (the stack fork, or the merge base with its base branch) to the working tree,
-  untracked files included, as ``stage-moves`` reads it.
-- Repeated edits: the clusters ``ixd wt clusters`` lists (hunks making the same edit, matched
-  as identical lines, the same token rewrite, or the same syntax-tree edit), each with its
-  pattern, hunk count, files and a representative hunk linked into VS Code.
-- Files to read first: ranked by changed lines that are neither mechanical (``stage-moves``'
-  rules: renames, imports naming a moved class, comment-only Java files) nor in a cluster,
-  each a VS Code link opening the file at its first such hunk; files whose changes are all
-  repeated edits, mechanical-only and deleted files are listed apart.
-- Measurements: ``tmp/<ticket-lowercase>-measurements.json`` in the worktree, as a
-  before/after table with percent change, regressions highlighted. The schema::
-
-      {"measurements": [{"suite": "quad-suite", "item": "buddha", "metric": "seamless",
-                         "unit": "ms", "before": 3520, "after": 3384,
-                         "lower_is_better": true, "note": "median of 4"}],
-       "tests": {"command": "mvn test", "run": 538, "failed": 0},
-       "tolerance_percent": 0, "notes": "how and where it was measured"}
-
-  ``before``/``after`` are numbers, or strings (fingerprints) compared for equality;
-  ``lower_is_better`` is true, false, or null for a value with no better direction; a
-  change the wrong way by more than ``tolerance_percent`` is a regression. ``tests`` may be
-  a list. A bare list is read as ``measurements``.
-- Verification: the F5 launch entry, the test counts from the measurements file and the
-  screenshots under ``tmp/`` as thumbnails.
-- Definition of done and todos; then, collapsed, the worktree (branch, uncommitted files, last
-  agent note), changes made, the raw description, testing plan, related files and the JSON.
-
-The worktree is the one in the repository the ticket's ``repo`` field names (cromwell_movie's
-for a model ticket, not Ixdar's). A ticket naming several repositories opens every worktree
-in VS Code, and the page reads the diff of the first.
-
-A ticket with no worktree still renders, without the sections read from the diff and tmp/.
-The page is written to ``~/.cache/ixd/review/<ID>.html`` and carries buttons that open the
-worktree and the ticket JSON in VS Code. The worktree is opened with ``code <folder>``, which
-focuses the window already showing it and opens a new one otherwise.
-
-Under Hyprland the page opens in a browser window of its own on the first empty workspace
-right of every workspace in use, VS Code goes on the one after it (a window already showing
-the worktree is moved there, not duplicated), and the view switches to the page.
-
-With no ticket, every ticket in the REVIEW state is listed with its description, the time it
-was done (``review-at``, stamped by ``generate_board.py mark review``; for older tickets the
-time ``ixd wt done`` took its launch screenshot) and a score in brackets, the number of open
-tickets that depend on it directly or through a chain, most recently done first; move with
-the up and down arrows (or k and j) or type an entry's number, then press enter to open it.
+The page, written to ``~/.cache/ixd/review/<ID>.html``, answers why, what, where and how fast
+before any diff is opened: broken links, the film reference comparison, open decisions, the
+user's own words, the review summary, changed boundaries, repeated edits, files to read first,
+the measurements from ``tmp/<id>-measurements.json``, the launch entry and screenshots, then
+the definition of done. The worktree is the one in each repository the ticket's ``repo`` names.
+It also prints the REVIEW list's problems (a ticket in REVIEW with no worktree or no diff).
 
 | argument | default | meaning |
 | --- | --- | --- |
-| TICKET | — | ticket id such as ``craw-29``; omit it to choose from the tickets in REVIEW |
+| TICKET | — | ticket id such as ``craw-29``; omit it to pick one of the tickets in REVIEW, most recently done first, with the count of open tickets depending on it |
 | `--no-editor` | off | open only the page, leaving VS Code alone |
 | `--page-only` | off | write the page and print its path; open no browser or editor, move no window |
 
@@ -488,24 +368,11 @@ Commit a worktree's change, tag it archive/<name>, remove the worktree, mark the
 ixd wt archive --reason REASON [WORKTREE_NAME] [--message MESSAGE] [--keep-worktree] [--no-mark]
 ```
 
-For an experiment that is not going to land: the work stays reachable as one commit on the
-tag, with the reason in the tag message and on the ticket, and nothing of it reaches the main
-branch. The diff is committed where it sits, on whatever main-branch commit the worktree was
-last synced to; there is no rebase, because replaying dead work onto today's main branch is
-conflict resolution for nothing. The launch.json entries stay in the commit as part of the
-record.
-
-An ``archived`` line goes to the workspace event log (``ixd/events.py``), which every Claude
-session sees on its next prompt.
-
-A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
-naming several repositories has one worktree in each, and one run archives all of them: every
-worktree is checked (tag free, something to archive) before any is committed, so a refusal in
-one repository, named with its reason, leaves all as they were. The ticket is marked ARCHIVED
-once.
-
-Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
-tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
+For an experiment that is not going to land: the diff is committed where it sits, with no
+rebase and its launch entries kept, and the reason goes on the tag and the ticket. A ticket
+with worktrees in several repositories is archived in all of them or in none, and an
+``archived`` event is logged. Refuses when there is nothing to archive or the tag exists.
+Recover the work with ``git worktree add <path> archive/<name>``.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -523,24 +390,12 @@ List the change's hunks grouped by the edit they make, with the rest as uncluste
 ixd wt clusters [WORKTREE_NAME] [--every-hunk] [--commit COMMIT] [--repo REPO]
 ```
 
-The diff is the one ``stage-moves`` and ``ixd review`` read: from the change's start (the stack
-fork, or the merge base with its base) to the working tree, untracked files included, without
-the mechanical hunks ``stage-moves`` stages. Each hunk joins the hunks that make the same edit,
-at the first level that joins them:
-
-- identical: the same removed and added lines, whitespace collapsed, blank lines dropped.
-- token rewrite: the same rewrite once differing tokens are abstracted. A token run both sides
-  share becomes ``$1``, a local name ``$v1``, a constant or literal ``$k1``; a removed
-  declaration of a local the added side never names, and a repeat of the same statement, do
-  not count.
-- syntax tree: the same edit on the syntax tree (tree-sitter through ast-grep, for Java,
-  Python, JavaScript and TypeScript): each hunk widened to the whole statements it touches, so
-  rewrapping and comments do not matter, plus hunks that do part of an established pattern's
-  edit because the diff cut it into two hunks.
-
-Each cluster prints its number (what ``stage-cluster`` takes), level, hunk and file counts,
-pattern, files and one representative hunk; the unclustered hunks, the ones to read, follow
-as ``path:line``. Nothing is staged or changed.
+The diff is the one ``ixd review`` reads, without the mechanical hunks ``stage-moves`` stages.
+Hunks join at the first level that matches: identical lines, the same token rewrite with
+differing names and literals abstracted, or the same syntax-tree edit (ast-grep, for Java,
+Python, JavaScript and TypeScript). Each cluster prints its number (what ``stage-cluster``
+takes), level, counts, pattern, files and one representative hunk; the unclustered hunks, the
+ones to read, follow as ``path:line``. Nothing is staged or changed.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -583,119 +438,19 @@ refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 
 ### ixd wt done
 
-Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed.
+Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
 ```
 ixd wt done [WORKTREE_NAME] [--fresh-baseline]
 ```
 
-First the ticket's record: every ticket needs a ``review-summary``; a ticket of kind ``bug``
-needs its ``incident`` (what went wrong and where) and an ``incident-check`` that re-runs the
-incident's own case with the fix and names an existing capture under ``tmp/``
-(``generate_board.py update ID --incident-check``), so a bug is never closed without showing
-that the thing which incited it now works.
-
-Before the build, every node id and public class the diff adds under ``src/main`` must be
-named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
-"<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
-existing node or class was looked for and does not fit, each entry with a search of its own
-(two entries sharing one search text refuse); every node id the diff adds must be called by a
-``.dsl`` file the change adds or edits, here or in the ticket's worktree of another
-repository (the model it was written for, a library group, or a fixture), so no node lands
-unused; and no block the diff adds, main or
-test source, may repeat code the module or the change already has (the edit hook's
-DuplicateBlock report, with no opt-out).
-
-Production meshes must be watertight. A ``.dsl`` the change adds or edits under ``assets/`` or
-``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's cromwell_movie
-worktree when ``done`` runs in the Ixdar one, and the other way round; Ixdar's own DSLs,
-fixtures and demos are not production and are not checked) is built headless, each output
-(the ``final`` node of a built file, else each ``out_<material>``, plus the geometry any
-``export_mesh`` writes) counted by ``ixdar-cli mesh-topology``, and an output with a boundary
-edge or a non-manifold edge is refused, naming the file, the line, the node and the counts.
-An output is exempt only when its DSL marks it open and says why, as a comment on the
-output's line or the comment line directly above it: ``out_flag = transform_geometry(...)  #
-open: a flag is one sheet by design``. A marker with no reason (``# open``), or one word, is
-refused, and every exemption is printed with its reason. It runs in the ticket's Ixdar
-worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a detached
-checkout of master ixd keeps. ``ixd wt watertight`` runs this check alone, on the changed
-DSLs or on ``--file`` paths, and ``ixd wt watertight-sweep`` runs it over every production
-DSL and writes the report of the open ones.
-
-After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
-CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
-them stale is refused with the files named.
-
-Then, when the diff touches ``ixdar-app/src/main``, ``ixdar-cli teavm-build`` packages the web
-bundle and the gate refuses the TeaVM ``[ERROR]`` entries the diff adds over master's (a
-method the web build cannot compile, with our first frame in its call path); master's set is
-built once per master commit and cached, and the time the gate adds is printed.
-
-Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
-the diff adds are refused unless the ticket's definition of done names them: strip them, or
-name them there when they are meant to land. A ``.glb`` the diff adds or edits outside ``tmp/``
-is refused in every repository with no definition-of-done allowance: GLBs stay out of git
-history and are git-ignored instead (an ignored file never reaches the diff). Likewise an
-image, video or other mesh file (png, jpg, obj, blend, mp4) the diff adds outside any ``tmp/``
-directory is refused, each one listed, unless the definition of done names its path, or its
-folder two or more levels deep with the trailing slash (an asset a film part or a test fixture
-needs): screenshots and scratch output belong under ``tmp/``. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
-REVIEW is a claim that the user can verify the work.
-
-A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
---add-verify-test GoldenFingerprintTest``) are run after the build and must pass with at least
-one test run, so a misspelt selector refuses instead of passing with "Tests run: 0". Tests
-never stand in for the launch entry: every ticket needs one (``<ID>: ...``, the entry the
-review page's button opens), so the user can see the work with F5, and it is run exactly as
-F5 runs it, only headless, so a crash on that path is caught here and never at the user's
-keyboard. The run must show the change (``ixd wt launch-check`` runs this step alone): every
-method the diff edits under ``src/main/java`` is probed and must be entered by the run, or be
-excused by a definition-of-done line ``Launch does not run <Class.method>: <reason>``
-(automation routes are excused by themselves); a diff with no changed method must open a
-``.dsl`` the change edits, or one importing it; an entry's ``-Dixdar.model`` must be the model
-the scene loaded; and the screenshot is the run's own ``tmp/<branch>-launch.png``. The verdict
-goes to ``tmp/<branch>-launch-check.txt``, which the review page shows beside that capture.
-
-The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
-<Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
-any module's ``src/main`` with none named refuses (unless every such file is automation code
-under ``ixdar/automation/``, which no benchmark runs), and so does a failing benchmark or a
-regression the definition of done does not accept with ``Accepts perf regression <Selector>:
-<reason>``. Master's side comes from the newest recorded baseline that still holds (a landed
-ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
-changed since), and runs fresh only when none does.
-
-Right after the watertight count come the review gates for a film ticket (``ixd wt gates`` runs
-them alone): the ``expect:`` acceptance sheet read against each built output's ``mesh-topology``
-(components, outward normals by signed volume, stray tiny components, aspect, label presence
-and share; an ``assets/`` DSL with no sheet is refused), the film part contract (PARTS.md's
-files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
-prompt, ``SOURCES.md`` rows, a launch entry ``<ID>: ...`` opening an existing ``.dsl``), a
-reference beside the render (``ixd compare``), no render that appeared in a main Ixdar or
-cromwell_movie checkout since the oldest open worktree began, and the ticket's row on the film
-site's models page. Their refusals are listed together.
-
-In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
-apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
-passes there) and a tmp/ that holds at least one file, the evidence the change works (a
-rendered screenshot, or the output of the command run). There is no build, no named tests, no
-benchmark and no launch entry there.
-
-In autofix (the checkstyle checks and OpenRewrite recipes) the gate is its own: Ixdar's named
-tests, benchmarks and launch entry do not apply. Every check or recipe the change adds or edits
-needs a fixture pair under ``src/test/resources/fixtures/<Rule>/``: ``Before.java``, the error
-the rule catches or fixes (a check marks each line it must report with ``// violation``), and
-``After.java``, the fixed file it expects, read by a ``<Rule>Test``. Then ``mvn test`` runs the
-whole suite, which must pass with that test among those run.
-
-A ticket naming several repositories is checked in each: every worktree's pass is recorded in
-its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
-REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;
-until then ``done`` names the worktrees still to run.
-
-After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
-output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
-the agent's edits, and would otherwise launch stale classes without a word.
+Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
+media the definition of done does not name; new nodes or classes with no reuse check or no
+caller; duplicate blocks; a production mesh that is not watertight; a film part failing its
+review gates. Then build, check the generated docs and the web bundle, run the ticket's
+verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
+refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
+the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -710,15 +465,12 @@ Run the deterministic review gates of ``wt done`` on a worktree, without syncing
 ixd wt gates [WORKTREE_NAME] [--skip-build]
 ```
 
-The gates ``wt done`` runs for a film ticket after the watertight count, in this order: the
-acceptance sheet (``expect:`` lines of the definition of done or ``dsl/plans/<object>.md``, read
-against the ``mesh-topology`` of each output just built), the film part contract (the part's
-files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
-prompt, ``SOURCES.md`` rows for added references, a launch entry named ``<ID>: ...`` that opens
-an existing ``.dsl``), the reference comparison (``ixd compare``), the main-checkout guard (no
-render or export that appeared in the main Ixdar or cromwell_movie checkout since the oldest open
-worktree began) and the film site's models row. Each refuses with the file and the rule. Use it
-to see what ``wt done`` will say without moving a worktree that is already in REVIEW.
+In order: the ``expect:`` acceptance sheet (definition of done or ``dsl/plans/<object>.md``)
+against each output's ``mesh-topology``, the film part contract (``part.json``, a ``preview.png``
+newer than ``source.glb``, Trellis concept and prompt, ``SOURCES.md``, a ``<ID>: ...`` launch
+entry), the reference comparison, no render in a main checkout, and the film site's models row.
+Each refuses with the file and the rule. Shows what ``wt done`` will say without moving a
+worktree already in REVIEW.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -733,16 +485,10 @@ Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's co
 ixd wt launch-add --scene SCENE [WORKTREE_NAME] [--property PROPERTY] [--name NAME] [--heap HEAP]
 ```
 
-The file is edited as JSONC, so comments a human left survive. The result is parsed before it is
-written, so a broken edit never reaches disk. `ixd land` strips these entries before merging:
-they are verification aids, not part of the change.
-
-The entry goes to the worktree whose checkout holds the scenes: named from a ticket's
-cromwell_movie or ai-workspace worktree, it is written to that ticket's Ixdar worktree, and
-refused when the ticket has none. A scene id no ``@SceneAnnotation`` declares is refused. A
-``-Dixdar.model`` given to a scene that is no ``ModelScene`` (``model-load-canvas``) is refused,
-since that scene never loads it; a model scene given no model is warned about, since it shows
-its default model and ``wt done`` then passes only when the run executes the change.
+The file is edited as JSONC and parsed before it is written. `ixd land` strips these entries:
+they are verification aids. From a ticket's cromwell_movie or ai-workspace worktree the entry
+goes to its Ixdar worktree. Refuses an undeclared scene id, and ``ixdar.model`` for a scene that
+is no ``ModelScene``; warns when a model scene gets no model.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -760,22 +506,12 @@ Run the ticket's launch entry once with the changed-method probe and refuse unle
 ixd wt launch-check [WORKTREE_NAME] [--entry ENTRY] [--since SINCE] [--ticket TICKET]
 ```
 
-The gate ``wt done`` runs after the build, alone; it never marks the ticket. The worktree must
-be built (``mvn -q compile``), since the probe reads the compiled classes.
-
-Every method holding a line the diff adds or edits under a module's ``src/main/java`` is
-instrumented (``ixdar.automation.ChangedMethodProbe``, attached by ``ixdar-cli launch
---probe-changes``, one call at each method's entry and nothing else), and the launch run must
-enter each one. A method no scene can run (a CLI route, a helper only tests call) is excused
-by a definition-of-done line ``Launch does not run <Class.method>: <reason>``, or ``<Class>``
-for a whole class, and the reason is printed with it; code under ``ixdar/automation/`` (the
-routes ixdar-cli drives) is excused by itself, never the engine code a route calls. A diff with no changed method must have
-the entry open a ``.dsl`` the change adds or edits, in any of the ticket's worktrees, or one
-that imports such a file. An entry that sets ``-Dixdar.model`` must run a scene that loads that
-model (``health`` reports the file it loaded), so a scene that ignores the property refuses.
-The screenshot is the run's own ``tmp/<branch>-launch.png``; the verdict, with every probed
-method, is written to ``tmp/<branch>-launch-check.txt`` and the probe's rows to
-``tmp/<branch>-probe.tsv``.
+The gate ``wt done`` runs after the build, alone; it never marks the ticket, and needs a built
+worktree. The run must enter every method the diff changes under ``src/main/java`` (unless the
+definition of done says ``Launch does not run <Class.method>: <reason>``), open a changed
+``.dsl`` when no method changed, and load the ``-Dixdar.model`` it sets. The screenshot is
+``tmp/<branch>-launch.png``, the verdict ``tmp/<branch>-launch-check.txt``, the probe's rows
+``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -804,39 +540,18 @@ Create the worktree and branch off the main branch, seed it, and print the agent
 ixd wt new TICKET [--repo REPO] [--base BASE]
 ```
 
-The repository comes from the ticket: its ``repo`` field (``generate_board.py update ID --repo
-cromwell_movie``) names the repository under REPO_HOME whose ``.claude/worktrees/<ticket>`` gets
-the worktree, so work on a cromwell_movie ticket never edits that repository's main checkout.
-A ticket naming several repositories gets a worktree in each, all on a branch of the ticket's
-name; the brief lists them all. ``--repo`` overrides the ticket (repeat it for several), and a
-name with no ticket falls back to Ixdar. Every repository is checked before any worktree is
-made, so a missing one leaves nothing behind. When some of a ticket's repositories already have
-its worktree (a ticket that gained a repository), those are kept and only the missing ones are
-made.
-
-The branch takes the ticket's name, which is how `ixd wt done` and `ixd land` find the ticket to
-mark. The virtualenv is created up front so an agent's first command is not a cold install, and
-when difftastic is installed it becomes the repository's ``git difftool``, so a reformatted or
-rewrapped line reads as unchanged there. The
-brief that is printed is everything an agent needs to start: the repository and worktree
-path(s) to edit in, the ticket file, the verbs, and what is denied.
-
-When the ticket names papers (cite keys such as ``L03`` or ``LCK21a`` in its title, description,
-definition of done or ``cite-keys`` field, or an author and year such as "Liepa 2003"), the brief
-ends with every file, class and method whose comments or Javadoc cite each paper, and the
-section each cites, so the agent starts from what already implements the paper.
-
-With ``--base`` the worktree is stacked on another worktree's branch instead: it starts from that
-branch's tip, and `sync`, `commit` and `done` replay onto the base rather than the main branch,
-so its diff is only its own change. The base's change must be committed (`ixd wt commit`) for
-the stacked worktree to see it. Once the base lands and its branch is gone, the stacked worktree
-replays onto the main branch again; `ixd land` refuses it while the base is still unlanded.
+The worktree goes in ``.claude/worktrees/<ticket>`` of each repository the ticket's ``repo``
+field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
+``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
+leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
+up front, and difftastic, when installed, becomes the ``git difftool``. The brief lists the
+worktree paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
 
 | argument | default | meaning |
 | --- | --- | --- |
 | TICKET | required | worktree and branch name, usually the ticket id such as craw-27 |
 | `--repo` | — | repository under REPO_HOME that gets the worktree, repeatable; default the ticket's repo |
-| `--base` | — | stack on this worktree branch instead of the main branch |
+| `--base` | — | stack on this worktree branch instead of the main branch; sync, commit and done replay onto it, and it sees only the base's committed work (ixd wt commit) |
 
 ### ixd wt perf
 
@@ -846,38 +561,12 @@ Run the ticket's perf-benchmarks in the worktree, compare with master's baseline
 ixd wt perf [WORKTREE_NAME] [--fresh-baseline] [--benchmark BENCHMARK] [--ignore-acceptance]
 ```
 
-The same check ``wt done`` runs after the build and the named tests; this never marks or
-changes the ticket. The benchmarks are the ticket's ``perf-benchmarks`` (Maven ``-Dtest``
-selectors, set with ``generate_board.py update ID --add-perf-benchmark
-CrawfishMeshRepairBenchmark``). A diff that touches any module's ``src/main`` with none named
-refuses: add the benchmarks that cover the change.
-
-Each selector runs once in the worktree. Its baseline is the newest recorded one that still
-holds: ``ixd land`` records each landed ticket's measured times as master's, and each fresh
-baseline run is recorded too, in ``<ticket store>/perf/<repository>/<selector>.jsonl``. A
-record holds when it was taken on this machine, its commit is in master's history, and no file
-the benchmark reaches (the classes it imports, transitively, the poms, the resources it names)
-has changed on master since; then master is not run at all. Otherwise master runs twice on its
-current commit, in the detached baseline worktree ``.claude/worktrees/.perf-baseline`` that ixd
-creates and keeps on master (never the main checkout), cached per commit and selector under
-``~/.cache/ixd/perf-baseline/``, and that run is recorded. The output says which: the ticket and
-commit of the record, or ``fresh run <commit>``, with the reason a record did not hold.
-
-The baseline is the mean of master's two runs and the noise their spread (a record carries
-both); a worktree time above the baseline by more than the noise, or by two clock ticks
-(31.25 ms) when that is larger, is a regression. A benchmark that fails or errors fails the
-check; one master has no test for is ``new`` and not compared. The table (benchmark, baseline,
-worktree, change, noise, verdict, baseline source) is printed and saved to
-``tmp/<ticket>-perf.txt``, and as JSON to ``tmp/<ticket>-perf.json``, which ``land`` records.
-
-A selector whose first reading looks like a regression is not judged on that reading: master
-(in the baseline worktree) and the worktree are run in turn three times, right then, and the
-regression stands only when the worktree was slower in every pair by more than the larger of
-the two sides' spreads and the floor. The paired table is printed with the rows and saved with
-them. An agent cannot accept a regression (a hook refuses the line); the paired re-measure
-decides. A regression that survives it refuses unless the user added a line ``Accepts perf
-regression <Selector>: <reason>`` to the definition of done from their own terminal; failures
-are never accepted.
+The same check ``wt done`` runs; this never marks or changes the ticket. Each selector runs once
+in the worktree against master's newest recorded baseline that still holds, or against two
+fresh master runs in ``.claude/worktrees/.perf-baseline`` when none does. A reading slower than
+the baseline by more than its noise is re-measured in pairs with master, which alone decide.
+The table goes to ``tmp/<ticket>-perf.txt`` and ``.json``; a failure, or a regression the user
+did not accept in the definition of done, refuses. The rules are in ``ixd/perf.py``.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -894,16 +583,11 @@ Snapshot the whole uncommitted change, then reset the worktree to the commit it 
 ixd wt reset WORKTREE_NAME
 ```
 
-For starting a ticket over from a clean tree without losing anything: the change, new files
-included, is saved as a snapshot first, and the reset only runs once that snapshot is
-confirmed to hold exactly the current files. Then tracked files go back to the branch's
-commit (master, for a worktree that has not committed) and untracked files are removed.
-Ignored files (``tmp/``, ``target/``) stay, so diagnostics and logs survive.
-``ixd wt restore <name> <n> <path>`` brings back any file or directory from the printed
-snapshot.
-
-Refuses when the branch has commits of its own (their work is not in the uncommitted change,
-and a reset would not take the tree to master) or when a sync is in progress.
+For starting a ticket over without losing anything: the reset runs only once a snapshot holding
+exactly the current files is confirmed. Tracked files go back to the branch's commit, untracked
+ones are removed, ignored ones (``tmp/``, ``target/``) stay. ``ixd wt restore <name> <n>
+<path>`` brings back anything from the printed snapshot. Refuses when the branch has commits of
+its own or a sync is in progress.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -1015,18 +699,11 @@ Uncommit the change, stage its move hunks, and leave every code hunk unstaged fo
 ixd wt stage-moves [WORKTREE_NAME]
 ```
 
-A package move touches hundreds of files with nothing but a moved path, a ``package`` line
-and ``import`` lines, which buries the few hunks that change code. This puts the change back
-in the working tree (undoing ``wt commit``, never anything below the worktree's own base) and
-stages exactly the mechanical part: renames, plus hunks whose changed lines are all
-``package``/``import`` lines or blank and whose imports name a class the change moves, plus
-the whole of every Java file whose changes are only comments, blank lines or such imports. An
-import change that names no moved class belongs to the code beside it, and so does a comment
-change in a file that also changes code. ``git diff --cached`` then shows the mechanical part
-and ``git diff`` (with untracked new files) shows the code to read.
-
-A worktree stacked on this one keeps working: its history still holds this change's commit,
-and ``sync`` refuses to replay it until this worktree is committed again or landed.
+Puts the change back in the working tree (undoing ``wt commit``, never below the worktree's
+base) and stages the mechanical part: renames, hunks of only ``package``/``import`` lines naming
+a moved class, and Java files whose changes are only comments, blanks or such imports. ``git
+diff --cached`` then shows the mechanical part and ``git diff`` the code to read. A worktree
+stacked on this one cannot sync until this one is committed again or landed.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -1040,18 +717,11 @@ Show the branch, its refs, the changed files, added diagnostics, cited papers, a
 ixd wt status [WORKTREE_NAME]
 ```
 
-This is what a relaunched agent reads instead of a hand-written brief. The note is the closing
-prose of the transcript whose tool calls actually worked in this worktree, so an agent picking
-the work up learns what was built and what was left. Refs are the published and archived
-copies of the branch (``origin/<branch>``, ``archive/<branch>``), so nobody reaches for the
-denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters,
-probes and the images, videos and meshes added outside ``tmp/`` that ``wt done`` refuses unless
-the ticket's definition of done names them. Papers are the
-files, classes and methods whose comments cite each paper the ticket names, with the section,
-the same list ``wt new`` puts in the brief.
-
-The worktree and its repository come from the ticket's ``repo`` field, as for every ``ixd wt``
-command; a ticket naming several repositories lists the others on an ``also:`` line.
+What a relaunched agent reads instead of a hand-written brief. The note is the closing prose of
+the transcript that worked in this worktree. Refs are ``origin/<branch>`` and
+``archive/<branch>``. Diagnostics are what ``wt done`` refuses unless the definition of done
+names them: log lines, counters, probes, and media outside ``tmp/``. Papers are the code citing
+each paper the ticket names. A ticket's worktrees in other repositories are on an ``also:`` line.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -1068,29 +738,15 @@ ixd wt sync [WORKTREE_NAME] [--base BASE] [--carry-base]
 Work is never lost: the change is parked in a temporary commit, replayed, then unpacked. A real
 conflict leaves the rebase in progress with the files listed, for `continue` or `abort`.
 
-A worktree stacked with ``wt new --base`` replays onto its base branch instead. ``--base``
-stacks an existing worktree the same way: only its own change moves onto the base's tip, and
-later syncs keep it there until the base lands. ``--base`` naming the main branch takes the
-worktree off its stack: only its own change moves onto the main branch, and it can land at once.
-
-``--carry-base`` takes a stacked worktree off its stack with its base brought along, for a base
-that is not going to land first: the base's commits and the worktree's own change are replayed
-onto the main branch together and unpacked as one uncommitted diff. The base's branch and
-worktree are left exactly as they were. The stack is forgotten before the replay starts, so an
-aborted ``--carry-base`` sync leaves the worktree unstacked where it was, and a plain sync
-then carries the base the same way.
-
-Afterwards the tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``,
-also when it was already on top of the main branch: VS Code compiles the annotation registries
-Maven generates rather than generating its own, and its own build can lag the latest edits, so
-without this F5 runs registries missing whatever master added, or classes older than the
-source. A failed build leaves the sync in place and exits 1.
+A worktree stacked with ``wt new --base`` replays onto its base branch instead. Afterwards the
+tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``, so F5 never runs
+classes or registries older than the source; a failed build leaves the sync in place and exits 1.
 
 | argument | default | meaning |
 | --- | --- | --- |
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
-| `--base` | — | stack this worktree on that worktree branch from now on, or the main branch to unstack it |
-| `--carry-base` | off | unstack this worktree onto the main branch with its base's commits in its change |
+| `--base` | — | stack this worktree on that worktree branch from now on (only its own change moves), or the main branch to unstack it |
+| `--carry-base` | off | unstack onto the main branch with the base's commits in this change, base left as it was; an aborted run stays unstacked |
 
 ### ixd wt watertight
 
@@ -1100,28 +756,12 @@ Build each output of the changed production DSLs headless and refuse any that is
 ixd wt watertight [WORKTREE_NAME] [--file FILE] [--checkout CHECKOUT]
 ```
 
-The same gate ``wt done`` runs right after the diagnostics, duplicate-block and reuse checks and
-before the build: the film's meshes are closed solids, so a ``.dsl`` the ticket adds or edits
-under ``assets/`` or ``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's
-cromwell_movie worktree when this is the Ixdar one, and the other way round) must have no
-output with a boundary edge or a non-manifold edge. Ixdar's own DSLs, fixtures and demos are
-not production and are not checked.
-
-The outputs are the statements named ``out_<material>``, the geometry each ``export_mesh``
-writes and a ``final`` that does not just pass an ``out_`` on; a file with none has its last
-statement. Each is built with ``ixdar-cli mesh-dsl --node`` in a ``mesh-viewer`` scene and
-counted by ``ixdar-cli mesh-topology``; no second counter exists. The scene runs in the
-ticket's Ixdar worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a
-detached checkout of Ixdar's master that ixd creates, builds and keeps.
-
-An output is exempt only when its DSL marks it open and says why, in a comment on the output's
-line or on the comment line directly above it::
-
-    out_flag = transform_geometry(geometry=sheet.geometry)  # open: a flag is one sheet by design
-
-For an ``export_mesh`` the marker may sit on the export line or on the exported node's line.
-``# open`` or ``# open:`` with no reason, or one word, is refused. The output lists every
-exemption with its reason. Refusal names the file, the line, the node and the counts.
+The same gate ``wt done`` runs: every output (``out_<material>``, ``final``, each ``export_mesh``)
+of a ``.dsl`` the ticket changes under cromwell_movie's ``assets/`` or ``dsl/`` is counted by
+``ixdar-cli mesh-topology`` and must have no boundary or non-manifold edge. An output is exempt
+when its DSL line, or the comment line above, says ``# open: <reason>``. The scene runs in the
+ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.claude/worktrees/.watertight``.
+A refusal names the file, line, node and counts; the rules are in ``ixd/watertight.py``.
 
 | argument | default | meaning |
 | --- | --- | --- |

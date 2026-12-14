@@ -29,115 +29,15 @@ def done(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
 ) -> int:
-    """Sync, refuse a missing summary or unfixed incident, leftover diagnostics, unchecked new nodes and duplicate blocks, a production mesh that is not watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry and refuse one that never runs the change, mark REVIEW once every worktree of the ticket passed.
+    """Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
-    First the ticket's record: every ticket needs a ``review-summary``; a ticket of kind ``bug``
-    needs its ``incident`` (what went wrong and where) and an ``incident-check`` that re-runs the
-    incident's own case with the fix and names an existing capture under ``tmp/``
-    (``generate_board.py update ID --incident-check``), so a bug is never closed without showing
-    that the thing which incited it now works.
-
-    Before the build, every node id and public class the diff adds under ``src/main`` must be
-    named by one of the ticket's ``reuse-checks`` (``generate_board.py update ID --add-reuse-check
-    "<name>: searched <queries>; closest <existing>; <why none fits>"``), the record that an
-    existing node or class was looked for and does not fit, each entry with a search of its own
-    (two entries sharing one search text refuse); every node id the diff adds must be called by a
-    ``.dsl`` file the change adds or edits, here or in the ticket's worktree of another
-    repository (the model it was written for, a library group, or a fixture), so no node lands
-    unused; and no block the diff adds, main or
-    test source, may repeat code the module or the change already has (the edit hook's
-    DuplicateBlock report, with no opt-out).
-
-    Production meshes must be watertight. A ``.dsl`` the change adds or edits under ``assets/`` or
-    ``dsl/`` of the cromwell_movie repository (its worktree, or the ticket's cromwell_movie
-    worktree when ``done`` runs in the Ixdar one, and the other way round; Ixdar's own DSLs,
-    fixtures and demos are not production and are not checked) is built headless, each output
-    (the ``final`` node of a built file, else each ``out_<material>``, plus the geometry any
-    ``export_mesh`` writes) counted by ``ixdar-cli mesh-topology``, and an output with a boundary
-    edge or a non-manifold edge is refused, naming the file, the line, the node and the counts.
-    An output is exempt only when its DSL marks it open and says why, as a comment on the
-    output's line or the comment line directly above it: ``out_flag = transform_geometry(...)  #
-    open: a flag is one sheet by design``. A marker with no reason (``# open``), or one word, is
-    refused, and every exemption is printed with its reason. It runs in the ticket's Ixdar
-    worktree when it has one, else in ``Ixdar/.claude/worktrees/.watertight``, a detached
-    checkout of master ixd keeps. ``ixd wt watertight`` runs this check alone, on the changed
-    DSLs or on ``--file`` paths, and ``ixd wt watertight-sweep`` runs it over every production
-    DSL and writes the report of the open ones.
-
-    After the build, ``ixdar-cli gen-docs --check`` must pass: the CLAUDE.md command list, the
-    CLI README and the dsl-modelling skill are generated from the code, and a change that leaves
-    them stale is refused with the files named.
-
-    Then, when the diff touches ``ixdar-app/src/main``, ``ixdar-cli teavm-build`` packages the web
-    bundle and the gate refuses the TeaVM ``[ERROR]`` entries the diff adds over master's (a
-    method the web build cannot compile, with our first frame in its call path); master's set is
-    built once per master commit and cached, and the time the gate adds is printed.
-
-    Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
-    the diff adds are refused unless the ticket's definition of done names them: strip them, or
-    name them there when they are meant to land. A ``.glb`` the diff adds or edits outside ``tmp/``
-    is refused in every repository with no definition-of-done allowance: GLBs stay out of git
-    history and are git-ignored instead (an ignored file never reaches the diff). Likewise an
-    image, video or other mesh file (png, jpg, obj, blend, mp4) the diff adds outside any ``tmp/``
-    directory is refused, each one listed, unless the definition of done names its path, or its
-    folder two or more levels deep with the trailing slash (an asset a film part or a test fixture
-    needs): screenshots and scratch output belong under ``tmp/``. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
-    REVIEW is a claim that the user can verify the work.
-
-    A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
-    --add-verify-test GoldenFingerprintTest``) are run after the build and must pass with at least
-    one test run, so a misspelt selector refuses instead of passing with "Tests run: 0". Tests
-    never stand in for the launch entry: every ticket needs one (``<ID>: ...``, the entry the
-    review page's button opens), so the user can see the work with F5, and it is run exactly as
-    F5 runs it, only headless, so a crash on that path is caught here and never at the user's
-    keyboard. The run must show the change (``ixd wt launch-check`` runs this step alone): every
-    method the diff edits under ``src/main/java`` is probed and must be entered by the run, or be
-    excused by a definition-of-done line ``Launch does not run <Class.method>: <reason>``
-    (automation routes are excused by themselves); a diff with no changed method must open a
-    ``.dsl`` the change edits, or one importing it; an entry's ``-Dixdar.model`` must be the model
-    the scene loaded; and the screenshot is the run's own ``tmp/<branch>-launch.png``. The verdict
-    goes to ``tmp/<branch>-launch-check.txt``, which the review page shows beside that capture.
-
-    The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
-    <Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
-    any module's ``src/main`` with none named refuses (unless every such file is automation code
-    under ``ixdar/automation/``, which no benchmark runs), and so does a failing benchmark or a
-    regression the definition of done does not accept with ``Accepts perf regression <Selector>:
-    <reason>``. Master's side comes from the newest recorded baseline that still holds (a landed
-    ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
-    changed since), and runs fresh only when none does.
-
-    Right after the watertight count come the review gates for a film ticket (``ixd wt gates`` runs
-    them alone): the ``expect:`` acceptance sheet read against each built output's ``mesh-topology``
-    (components, outward normals by signed volume, stray tiny components, aspect, label presence
-    and share; an ``assets/`` DSL with no sheet is refused), the film part contract (PARTS.md's
-    files, ``part.json``, a three-view ``preview.png`` newer than ``source.glb``, Trellis concept and
-    prompt, ``SOURCES.md`` rows, a launch entry ``<ID>: ...`` opening an existing ``.dsl``), a
-    reference beside the render (``ixd compare``), no render that appeared in a main Ixdar or
-    cromwell_movie checkout since the oldest open worktree began, and the ticket's row on the film
-    site's models page. Their refusals are listed together.
-
-    In a repository with no root ``pom.xml`` (cromwell_movie, ai-workspace) the Maven steps do not
-    apply: the gate is the sync, the diagnostics check (which reads only ``.java`` lines, so it
-    passes there) and a tmp/ that holds at least one file, the evidence the change works (a
-    rendered screenshot, or the output of the command run). There is no build, no named tests, no
-    benchmark and no launch entry there.
-
-    In autofix (the checkstyle checks and OpenRewrite recipes) the gate is its own: Ixdar's named
-    tests, benchmarks and launch entry do not apply. Every check or recipe the change adds or edits
-    needs a fixture pair under ``src/test/resources/fixtures/<Rule>/``: ``Before.java``, the error
-    the rule catches or fixes (a check marks each line it must report with ``// violation``), and
-    ``After.java``, the fixed file it expects, read by a ``<Rule>Test``. Then ``mvn test`` runs the
-    whole suite, which must pass with that test among those run.
-
-    A ticket naming several repositories is checked in each: every worktree's pass is recorded in
-    its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
-    REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;
-    until then ``done`` names the worktrees still to run.
-
-    After the build, each module's Maven classes are copied over the IDE's ``target-ide/``
-    output, which is what F5 actually runs: VS Code's Java extension may not have rebuilt after
-    the agent's edits, and would otherwise launch stale classes without a word.
+    Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
+    media the definition of done does not name; new nodes or classes with no reuse check or no
+    caller; duplicate blocks; a production mesh that is not watertight; a film part failing its
+    review gates. Then build, check the generated docs and the web bundle, run the ticket's
+    verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
+    refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
+    the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param fresh_baseline: run master's side of the benchmarks again, ignoring the recorded baselines
@@ -612,7 +512,8 @@ def require_launch_entry(path, branch):
     names = [str(one.get("name", "?")) for one in worktree.launch_entries(path)]
     raise SystemExit(
         f"no .vscode/launch.json entry named {branch.upper()}: ...; add one "
-        f"with `ixd wt launch-add {branch} --scene <id>` so the user can verify with F5.\n"
+        f"with `ixd wt launch-add {branch} --scene <id>` so the user can verify with F5 (verify-tests "
+        f"never replace it; every ticket needs both).\n"
         f"entries present: {', '.join(names) or 'none'}"
     )
 

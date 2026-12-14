@@ -23,24 +23,11 @@ def archive(
 ) -> int:
     """Commit a worktree's change, tag it archive/<name>, remove the worktree, mark the ticket ARCHIVED.
 
-    For an experiment that is not going to land: the work stays reachable as one commit on the
-    tag, with the reason in the tag message and on the ticket, and nothing of it reaches the main
-    branch. The diff is committed where it sits, on whatever main-branch commit the worktree was
-    last synced to; there is no rebase, because replaying dead work onto today's main branch is
-    conflict resolution for nothing. The launch.json entries stay in the commit as part of the
-    record.
-
-    An ``archived`` line goes to the workspace event log (``ixd/events.py``), which every Claude
-    session sees on its next prompt.
-
-    A bare name finds the worktree in the repository the ticket's ``repo`` field names. A ticket
-    naming several repositories has one worktree in each, and one run archives all of them: every
-    worktree is checked (tag free, something to archive) before any is committed, so a refusal in
-    one repository, named with its reason, leaves all as they were. The ticket is marked ARCHIVED
-    once.
-
-    Refuses when the branch has nothing to archive (no diff and no commits of its own) or when the
-    tag already exists. Recover the work later with ``git worktree add <path> archive/<name>``.
+    For an experiment that is not going to land: the diff is committed where it sits, with no
+    rebase and its launch entries kept, and the reason goes on the tag and the ticket. A ticket
+    with worktrees in several repositories is archived in all of them or in none, and an
+    ``archived`` event is logged. Refuses when there is nothing to archive or the tag exists.
+    Recover the work with ``git worktree add <path> archive/<name>``.
 
     :param reason: why the work is being shelved rather than landed; goes on the tag and the ticket
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory

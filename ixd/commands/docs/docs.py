@@ -18,10 +18,20 @@ def docs(check: bool = False) -> int:
 
     README.md gets a table and one section per command, between the generated-region markers, so the
     prose around it survives. HELP.md gets every parser's help exactly as a terminal prints it. Both
-    come from the same decorators the CLI itself is built from, so neither can drift.
+    come from the same decorators the CLI itself is built from, so neither can drift. Refuses, and
+    writes nothing, while any command's help runs past 10 lines.
 
     :param check: report whether the files are current and change nothing, exiting 1 when they are stale
     """
+    long = render.long_helps()
+    if long:
+        raise SystemExit(
+            f"{len(long)} command help(s) run past {render.MAX_HELP_LINES} lines; nothing written.\n"
+            + "\n".join(f"  {line}" for line in long)
+            + f"\nSay what the command does in at most {render.MAX_HELP_LINES} lines, summary and blank line "
+            "included; put what an agent needs to run it in a :param doc or the refusal the command "
+            "prints, and drop what is obsolete. No code comments."
+        )
     wanted = {README: render.reference(), HELP: render.help_document()}
     stale = []
     for path, region in wanted.items():

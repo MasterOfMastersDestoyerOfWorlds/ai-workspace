@@ -15,27 +15,13 @@ def sync(
     Work is never lost: the change is parked in a temporary commit, replayed, then unpacked. A real
     conflict leaves the rebase in progress with the files listed, for `continue` or `abort`.
 
-    A worktree stacked with ``wt new --base`` replays onto its base branch instead. ``--base``
-    stacks an existing worktree the same way: only its own change moves onto the base's tip, and
-    later syncs keep it there until the base lands. ``--base`` naming the main branch takes the
-    worktree off its stack: only its own change moves onto the main branch, and it can land at once.
-
-    ``--carry-base`` takes a stacked worktree off its stack with its base brought along, for a base
-    that is not going to land first: the base's commits and the worktree's own change are replayed
-    onto the main branch together and unpacked as one uncommitted diff. The base's branch and
-    worktree are left exactly as they were. The stack is forgotten before the replay starts, so an
-    aborted ``--carry-base`` sync leaves the worktree unstacked where it was, and a plain sync
-    then carries the base the same way.
-
-    Afterwards the tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``,
-    also when it was already on top of the main branch: VS Code compiles the annotation registries
-    Maven generates rather than generating its own, and its own build can lag the latest edits, so
-    without this F5 runs registries missing whatever master added, or classes older than the
-    source. A failed build leaves the sync in place and exits 1.
+    A worktree stacked with ``wt new --base`` replays onto its base branch instead. Afterwards the
+    tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``, so F5 never runs
+    classes or registries older than the source; a failed build leaves the sync in place and exits 1.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
-    :param base: stack this worktree on that worktree branch from now on, or the main branch to unstack it
-    :param carry_base: unstack this worktree onto the main branch with its base's commits in its change
+    :param base: stack this worktree on that worktree branch from now on (only its own change moves), or the main branch to unstack it
+    :param carry_base: unstack onto the main branch with the base's commits in this change, base left as it was; an aborted run stays unstacked
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     if carry_base:
