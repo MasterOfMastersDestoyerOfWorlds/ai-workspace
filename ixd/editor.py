@@ -7,8 +7,10 @@ by name, ``code -r <folder>`` reuses the last active window, so the window is sw
 checkout only when ``-r`` will land on it, and otherwise the user is told which window to switch.
 
 ``land`` normally runs in the terminal of the very window it closes, which would kill it; so from a
-VS Code terminal the close and the deletion are handed to a detached process (``python -m
-ixd.editor``) that waits for ``land`` to exit first and logs to ``<event log dir>/land-cleanup.log``.
+VS Code terminal the close and the deletion are handed to a detached process (``ixd.editor`` run
+as a script, by an interpreter and from a source that outlive every worktree) that waits for
+``land`` to exit first and logs to ``<event log dir>/land-cleanup.log``. Its event says "window
+closed" only once the window is confirmed gone; a process that fails to start is recorded too.
 """
 
 import json
@@ -36,6 +38,16 @@ CREATE_NO_WINDOW = 0x08000000
 CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_BREAKAWAY_FROM_JOB = 0x01000000
 CLEANUP_LOG = "land-cleanup.log"
+DETACHED_START_SECONDS = 1.0
+WINDOW_OUTCOMES = {
+    None: "windows not listable here, `code -r` fallback used",
+    "none": "no window was open",
+    "closed": "window closed",
+    "open": "window still open",
+}
+# The detached process imports ixd from an explicit directory, never from the interpreter's
+# environment: that environment may be the landed worktree's own .venv, already deleted.
+DETACHED_BOOTSTRAP = "import runpy, sys; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module('ixd.editor', run_name='__main__')"
 
 
 def storage_path():
@@ -282,13 +294,15 @@ def close_windows(folder):
     A window with unsaved files asks before closing; it is waited for, then reported.
 
     :param folder: the workspace folder
-    :return: False when windows cannot be closed on this system (the caller falls back), else True
+    :return: None when windows cannot be closed on this system (the caller falls back), "none"
+        when no window showed the folder, "closed" once every one is confirmed gone, "open" when
+        one was still there at the time limit
     """
     windows = editor_windows(folder)
     if windows is None:
-        return False
+        return None
     if not windows:
-        return True
+        return "none"
     print(f"== VS Code: closing {len(windows)} window(s) on {folder.name}")
     for window in windows:
         if os.name == "nt":
@@ -303,10 +317,10 @@ def close_windows(folder):
     while editor_windows(folder):
         if time.monotonic() > deadline:
             print(f"== VS Code: a window on {folder.name} did not close (unsaved files?); close it yourself")
-            return True
+            return "open"
         time.sleep(POLL_SECONDS)
     wait_for_workspace_to_close(folder)
-    return True
+    return "closed"
 
 
 def remove_folder(folder):
@@ -330,11 +344,14 @@ def close_and_remove(folder, main_checkout, remove=True):
     :param folder: the worktree directory, removed from git or about to be
     :param main_checkout: the main checkout, which the fallback switches a window to
     :param remove: delete the folder afterwards
+    :return: what happened to the windows, in words for the event log
     """
-    if not close_windows(folder):
+    closed = close_windows(folder)
+    if closed is None:
         return_to_main_checkout(folder, main_checkout)
     if remove:
         remove_folder(folder)
+    return WINDOW_OUTCOMES[closed]
 
 
 def close_and_remove_after_exit(folder, main_checkout, ticket):
@@ -351,7 +368,9 @@ def close_and_remove_after_exit(folder, main_checkout, ticket):
 
     log = events.log_path().parent / CLEANUP_LOG
     log.parent.mkdir(parents=True, exist_ok=True)
-    command = [sys.executable, "-m", "ixd.editor", str(os.getpid()), str(folder), str(main_checkout), ticket]
+    python, source = detached_runtime()
+    command = [python, "-I", "-c", DETACHED_BOOTSTRAP, str(source)]
+    command += [str(os.getpid()), str(folder), str(main_checkout), ticket]
     with log.open("a", encoding="utf-8") as output:
         options = {
             "stdin": subprocess.DEVNULL,
@@ -360,17 +379,57 @@ def close_and_remove_after_exit(folder, main_checkout, ticket):
             "cwd": str(main_checkout),
         }
         if os.name != "nt":
-            subprocess.Popen(command, start_new_session=True, **options)
+            child = subprocess.Popen(command, start_new_session=True, **options)
         else:
             # A hidden console of its own, not none: with DETACHED_PROCESS the venv launcher's real
             # python opened a Windows Terminal window that took the user's focus (2026-12-12).
             flags = CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
             try:
                 # Outside the terminal's job object, which VS Code may kill with the window.
-                subprocess.Popen(command, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **options)
+                child = subprocess.Popen(command, creationflags=flags | CREATE_BREAKAWAY_FROM_JOB, **options)
             except OSError:
-                subprocess.Popen(command, creationflags=flags, **options)
-    print(f"== VS Code: the window on {folder.name} closes and its folder is deleted once land exits ({log})")
+                child = subprocess.Popen(command, creationflags=flags, **options)
+    # The process waits for this one to exit, so any exit now is a failure to start.
+    try:
+        code = child.wait(timeout=DETACHED_START_SECONDS)
+    except subprocess.TimeoutExpired:
+        print(
+            f"== VS Code: the window on {folder.name} closes and its folder is deleted once land exits ({log})"
+        )
+        return
+    outcome = f"cleanup did not start (exit {code}, see {log}); window and folder left"
+    events.record("cleaned up", ticket, folder=str(folder), outcome=outcome)
+    print(f"== VS Code: {folder.name}: {outcome}; close the window and delete the folder yourself")
+
+
+def worktree_main_checkout(path):
+    """The main checkout when the path lies in a linked worktree (``<main>/.claude/worktrees/<name>``), else None."""
+    parts = Path(path).resolve().parts
+    for index in range(len(parts) - 2):
+        if parts[index : index + 2] == (".claude", "worktrees"):
+            return Path(*parts[:index])
+    return None
+
+
+def detached_runtime():
+    """The interpreter and the directory holding ``ixd`` for the detached process.
+
+    ``ixd`` run from a worktree's own ``.venv`` (a VS Code terminal there activates it, and its
+    ``Scripts`` has ``ixd.exe``) runs that worktree's interpreter and source. Landing removes the
+    worktree: its venv loses ``pyvenv.cfg`` while the running ``python.exe`` stays locked, and that
+    venv launcher started again prints "No pyvenv.cfg file" and exits, so nothing closed the
+    window or deleted the folder (TOOL-91). Any worktree may be going (a ticket lands several),
+    so an interpreter or source in one is swapped for what outlives it: the base interpreter (the
+    detached process needs the standard library only) and the ai-workspace main checkout.
+
+    :return: (interpreter path, directory to put first on ``sys.path``)
+    """
+    python = sys.executable
+    in_venv = sys.prefix != sys.base_prefix
+    if in_venv and (worktree_main_checkout(sys.prefix) or not (Path(sys.prefix) / "pyvenv.cfg").exists()):
+        python = getattr(sys, "_base_executable", None) or str(Path(sys.base_prefix) / Path(python).name)
+    source = Path(__file__).resolve().parent.parent
+    return python, worktree_main_checkout(source) or source
 
 
 def wait_for_exit(pid):
@@ -406,11 +465,11 @@ def detached_cleanup(pid, folder, main_checkout, ticket):
     from . import events
 
     wait_for_exit(pid)
-    print(f"== {time.strftime('%Y-%m-%d %H:%M:%S')} cleaning up {folder}")
-    close_and_remove(folder, main_checkout)
-    outcome = "folder left in place" if folder.exists() else "window closed, folder deleted"
+    print(f"== {time.strftime('%Y-%m-%d %H:%M:%S')} cleaning up {folder} ({__file__} on {sys.executable})")
+    windows = close_and_remove(folder, main_checkout)
+    outcome = f"{windows}, {'folder left in place' if folder.exists() else 'folder deleted'}"
     events.record("cleaned up", ticket, folder=str(folder), outcome=outcome)
-    print(f"== {outcome}")
+    print(f"== {folder.name}: {outcome}")
 
 
 def started_inside(folder):
