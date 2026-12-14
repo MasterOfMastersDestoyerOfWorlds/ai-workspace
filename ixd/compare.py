@@ -20,7 +20,7 @@ not judge the match; it makes the missing comparison impossible to skip.
 import re
 from pathlib import Path
 
-from . import film_contract, worktree
+from . import asset_paths, film_contract, worktree
 
 IMAGE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 REFERENCES_LINE = re.compile(r"^[\s>*+-]*`?references`?\s*:\s*(.+?)\s*$", re.IGNORECASE | re.MULTILINE)
@@ -76,22 +76,17 @@ def added_references(root):
 
 
 def touched_parts(root):
-    """The part folders (``assets/parts/<part>``) the change touches, sorted."""
-    return sorted(
-        {
-            name.split("/")[2]
-            for name, _ in film_contract.changed_files(root)
-            if name.startswith("assets/parts/") and name.count("/") >= 3
-        }
-    )
+    """The ids of the part folders the change touches, sorted (parts live anywhere under ``assets/``)."""
+    return film_contract.touched_parts(root)
 
 
 def concepts(root, parts):
     """The ``concept.png`` of each touched Trellis part, as (part, file) pairs."""
+    found = asset_paths.part_folders(root)
     return [
-        (part, root / "assets" / "parts" / part / "concept.png")
+        (part, asset_paths.part_dir(part, root, found) / "concept.png")
         for part in parts
-        if (root / "assets" / "parts" / part / "concept.png").is_file()
+        if (asset_paths.part_dir(part, root, found) / "concept.png").is_file()
     ]
 
 
@@ -140,7 +135,7 @@ def compose(branch, part="", render=""):
     :param branch: the ticket's branch
     :param part: the part whose ``preview.png`` is the render; the first touched part when empty
     :param render: an image file to use as the render instead of a part's ``preview.png`` (a path in
-        the worktree or absolute), for a ticket whose object is not a part under ``assets/parts``
+        the worktree or absolute), for a ticket whose object is not a part folder under ``assets/``
     :return: the files written
     """
     try:
@@ -160,11 +155,13 @@ def compose(branch, part="", render=""):
         if not preview.is_file():
             raise SystemExit(f"--render {render}: no such image in {root}")
     else:
-        preview = root / "assets" / "parts" / chosen / "preview.png"
+        folder = asset_paths.part_dir(chosen, root)
+        preview = folder / "preview.png"
         if not chosen or not preview.is_file():
+            shown = folder.relative_to(root).as_posix() if chosen else "<part folder>"
             raise SystemExit(
-                f"no render to put beside the reference: assets/parts/{chosen or '<part>'}/preview.png is "
-                f"missing (the part contract needs it; pass --part to name another part, or --render to "
+                f"no render to put beside the reference: {shown}/preview.png is missing "
+                f"(the part contract needs it; pass --part to name another part, or --render to "
                 f"name an image)"
             )
     references, _, unresolved = all_references(branch, root)
@@ -216,10 +213,11 @@ def require_compare(path, branch):
             + (f"\n  not images in the worktree: {', '.join(unresolved)}" if unresolved else "")
         )
     sheets = compare_images(root, ticket_id)
+    found = asset_paths.part_folders(root)
     sources = [
-        (root / "assets" / "parts" / part / "source.glb").stat().st_mtime
+        (asset_paths.part_dir(part, root, found) / "source.glb").stat().st_mtime
         for part in touched_parts(root)
-        if (root / "assets" / "parts" / part / "source.glb").is_file()
+        if (asset_paths.part_dir(part, root, found) / "source.glb").is_file()
     ]
     newest = max(sources, default=0)
     fresh = [sheet for sheet in sheets if sheet.stat().st_mtime >= newest]

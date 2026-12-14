@@ -22,8 +22,8 @@ against it, so nothing is built twice. Keys:
 * ``aspect``: ``<axis> <op> <factor>*<axis>`` over ``width`` (x), ``height`` (y) and ``depth`` (z) of
   the whole output, such as ``"height>width"`` or ``"height>1.5*width"``;
 * ``labels`` and ``min_label_share``: labels the part's ``labels.json`` must carry, and the least
-  share of the vertices each must tag (the file of the ``assets/parts/<part>`` whose ``part.json``
-  names this DSL).
+  share of the vertices each must tag (the file of the part folder, anywhere under ``assets/``,
+  whose ``part.json`` names this DSL).
 
 An ``assets/`` DSL with no sheet at all is refused with "write what the user would reject".
 """
@@ -33,7 +33,7 @@ import operator
 import re
 from pathlib import Path
 
-from . import watertight, worktree
+from . import asset_paths, watertight, worktree
 
 FLOW_LINE = re.compile(r"^[\s>*+-]*`?expect(?:\[([\w.]+)\])?`?\s*:\s*(\{.*\})\s*$", re.MULTILINE)
 BAREWORD = re.compile(r'"(?:\\.|[^"\\])*"|([A-Za-z_][\w.]*)')
@@ -145,14 +145,16 @@ def labels_of(finding):
     """The (tags, vertex count) of the part ``labels.json`` that belongs to a DSL, or None.
 
     :param finding: a watertight Finding
-    :return: ``({label: [vertex ids]}, vertex_count)`` from the ``assets/parts/<part>`` whose ``part.json`` names this DSL
+    :return: ``({label: [vertex ids]}, vertex_count)`` from the part folder whose ``part.json`` names this DSL
     """
     stem = finding.file.name.split(".")[0]
     for root in finding.file.parents:
-        parts = root / "assets" / "parts"
-        if not parts.is_dir():
+        if not (root / "assets").is_dir():
             continue
-        for info in parts.glob("*/part.json"):
+        for folder in asset_paths.part_folders(root).values():
+            info = folder / "part.json"
+            if not info.is_file():
+                continue
             try:
                 named = json.loads(info.read_text(encoding="utf-8")).get("dsl", "")
             except ValueError:
@@ -235,7 +237,7 @@ def judge_sheet(finding, sheet):
         known = labels_of(finding)
         if known is None:
             failures.append(
-                f"labels {sorted(set(wanted))} are expected but no assets/parts/*/part.json names "
+                f"labels {sorted(set(wanted))} are expected but no part folder's part.json under assets/ names "
                 f"{finding.file.name} with a labels.json"
             )
         else:

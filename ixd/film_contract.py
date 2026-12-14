@@ -4,7 +4,8 @@ cromwell_movie has no ``pom.xml``, so ``wt done`` used to gate its tickets on a 
 watertightness. PARTS.md says what a part is; this module enforces it, from the ticket's worktree of
 cromwell_movie (the ticket's own, whichever repository ``wt done`` was started in).
 
-For every part folder ``assets/parts/<part>/`` the change adds or touches:
+For every part folder the change adds or touches (found by its id anywhere under ``assets/``, as
+``ixd/asset_paths.py`` does, e.g. ``assets/westminster/abbey/<part>/``):
 
 * ``source.glb``, ``part.blend``, ``part.json`` and ``preview.png`` exist, and ``labels.json`` when
   ``part.json`` lists labels;
@@ -25,7 +26,7 @@ import re
 import struct
 from pathlib import Path
 
-from . import checkout_guard, worktree
+from . import asset_paths, checkout_guard, worktree
 
 FILM_REPO = "cromwell_movie"
 PARTS_FOLDER = ("assets", "parts")
@@ -77,15 +78,27 @@ def png_size(path):
     return struct.unpack(">II", head[16:24])
 
 
-def part_problems(root, name):
-    """Every rule the part folder ``assets/parts/<name>`` breaks.
+def touched_parts(root):
+    """The ids of the part folders the change adds or edits a file in, sorted.
 
     :param root: the film worktree
-    :param name: the part folder's name
+    :return: part ids, found anywhere under ``assets/`` as ``asset_paths`` finds them
+    """
+    found = asset_paths.part_folders(root)
+    return sorted(
+        {part for name, _ in changed_files(root) if (part := asset_paths.part_of(root, name, found))}
+    )
+
+
+def part_problems(root, name):
+    """Every rule the part folder of the part with id ``name`` breaks.
+
+    :param root: the film worktree
+    :param name: the part's id, the part folder's name
     :return: sentences each naming the file and the rule; empty for a sound part
     """
-    folder = root / PARTS_FOLDER[0] / PARTS_FOLDER[1] / name
-    shown = f"assets/parts/{name}"
+    folder = asset_paths.part_dir(name, root)
+    shown = folder.relative_to(root).as_posix()
     problems = [f"{shown}/{file} is missing" for file in REQUIRED_FILES if not (folder / file).is_file()]
     info = {}
     if (folder / "part.json").is_file():
@@ -224,13 +237,7 @@ def contract_problems(branch, ixdar_places):
     changed = changed_files(root)
     if not changed:
         return root, []
-    parts = sorted(
-        {
-            name.split("/")[2]
-            for name, _ in changed
-            if name.startswith("assets/parts/") and name.count("/") >= 3
-        }
-    )
+    parts = touched_parts(root)
     problems = [problem for part in parts for problem in part_problems(root, part)]
     problems += reference_problems(root, [name for name, added in changed if added])
     problems += launch_problems(branch, list(dict.fromkeys([root, *ixdar_places])))

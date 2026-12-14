@@ -441,10 +441,11 @@ TOPOLOGY_CALL = (
 def topology(checkout):
     """The shown mesh's ``mesh-topology`` report, waiting as long as the count takes.
 
-    ``ixdar-cli mesh-topology`` is this route (``POST /mesh/topology``, the one counter) but the CLI
-    gives every route without a declared ``waitSeconds`` ten seconds, and the film's whole-building
-    meshes (millions of vertices) take longer than that to count. The checkout's own client is
-    called with a long wait instead; the duplicate-position scan, which the gate does not read, is
+    ``ixdar-cli mesh-topology`` is this route (``POST /mesh/topology``, the one counter). The route
+    now declares ``waitSeconds`` (TOOL-84), so the CLI waits as long as the gate, but a checkout
+    built before that gives it ten seconds, and the film's whole-building meshes (millions of
+    vertices) take longer than that to count. The checkout's own client is called with the long
+    wait explicitly so either build works; the duplicate-position scan, which the gate does not read, is
     skipped (``duplicate_tolerance`` 0, as ``mesh-topology --duplicate-tolerance 0``).
 
     :param checkout: the Ixdar checkout whose scene holds the mesh
