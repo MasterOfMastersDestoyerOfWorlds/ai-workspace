@@ -2,16 +2,18 @@
 
 import json
 import shutil
+import time
 import webbrowser
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from ... import editor, worktree
+from ... import compare, editor, worktree
 from ... import review_integrity as integrity
 from . import _desktop as desktop
 from . import _menu as menu
 from . import _page as review_page
+from . import _store as store
 from . import _top as top
 from ...registry import CliOption, cli_command
 
@@ -165,20 +167,104 @@ def focus_editor(path):
     """Bring up the VS Code window on the worktree, opening one when none shows it.
 
     ``code <folder>`` already does both: it focuses the window that has the folder open and opens
-    a new window otherwise. The titles are read first only to say which of the two happened.
+    a new window otherwise. The window list is read first only to say which of the two happened,
+    from the window manager (milliseconds), never from ``code --status`` (seconds). ``code`` is
+    started and not waited for: its command line takes over a second to hand the folder to the
+    running VS Code and return.
     """
     if not shutil.which(editor.CODE):
         print(f"== VS Code: no `{editor.CODE}` on PATH")
         return
+    windows = editor.editor_windows(path)
     # From home, never the worktree: see editor.started_inside.
-    titles = editor.window_titles(Path.home()) or []
-    already = any(editor.shows_folder(title, path) for title in titles)
-    result = editor.run_code([str(path)], Path.home())
-    if result is None or result.returncode != 0:
-        reason = "no answer" if result is None else (result.stderr or result.stdout).strip()
-        print(f"== VS Code: `{editor.CODE} {path}` failed: {reason}")
+    if not editor.start_code([str(path)], Path.home()):
+        print(f"== VS Code: `{editor.CODE} {path}` could not be started")
         return
-    print(f"== VS Code: {'focused the window on' if already else 'opened a new window on'} {path.name}")
+    if windows is None:
+        print(f"== VS Code: asked to show {path.name}")
+    else:
+        print(f"== VS Code: {'focusing the window on' if windows else 'opening a new window on'} {path.name}")
+
+
+def print_review_list():
+    """Print the REVIEW list's problems as the last writer stored them, and how old that is.
+
+    The check itself (``review_integrity.problems``, a git run per REVIEW worktree) runs in
+    ``ixd wt done`` and ``ixd review --refresh``, never here.
+    """
+    stored = store.read_list()
+    if stored is None:
+        print("== review list: not checked yet; `ixd review --refresh` checks it")
+        return
+    found, written, by, moved = stored
+    when = f"checked by {by} at {store.age(written)}" + (
+        f"; stale, {', '.join(moved)} entered or left REVIEW since: `ixd review --refresh` rechecks"
+        if moved
+        else ""
+    )
+    if not found:
+        print(
+            f"== review list: every REVIEW ticket is listed, has a worktree and has a change to review ({when})"
+        )
+        return
+    print(f"== review list: {len(found)} problem(s) ({when})")
+    for line in found:
+        print(f"   {line}")
+
+
+def write_page(ticket_id, data, ticket_path, path, record):
+    """Render the ticket's page from its stored results and write it to the page cache.
+
+    :return: the page file
+    """
+    page = review_page.page_path(ticket_id)
+    page.parent.mkdir(parents=True, exist_ok=True)
+    html = review_page.render(data, ticket_path, path, record)
+    page.write_text(top.with_link_report(html, page, (record or {}).get("film_links", ())), encoding="utf-8")
+    return page
+
+
+def refresh_ticket(ticket_id, by):
+    """Compute every check the ticket's page shows, store it, and rewrite the page from it.
+
+    The writer's half of the page: ``ixd wt done`` calls it once the worktree passed, and
+    ``ixd review --refresh`` on demand.
+
+    :param ticket_id: the ticket id
+    :param by: the step that is writing, which the page names
+    :return: the page file, or None when there is no such ticket
+    """
+    ticket_id = ticket_id.strip().upper()
+    ticket_path = worktree.ticket_path_for(ticket_id)
+    if ticket_path is None:
+        return None
+    data = json.loads(ticket_path.read_text(encoding="utf-8"))
+    paths = worktrees_of(ticket_id, data)
+    path = paths[0] if paths else None
+    film = compare.film_root(ticket_id.lower())
+    # Stamped before the checks run, so an edit made while they run leaves the record stale.
+    stamps = store.stamps(list(dict.fromkeys([*paths, *([film] if film else [])])))
+    document = review_page.stored_results(ticket_id, path)
+    html = review_page.render(data, ticket_path, path, {**document, "stale": []})
+    document["film_links"] = top.film_site_failures(html, review_page.page_path(ticket_id))
+    store.write_record(ticket_id, by, document, stamps)
+    return write_page(ticket_id, data, ticket_path, path, store.read_record(ticket_id))
+
+
+def refresh_list(by):
+    """Run the REVIEW list's integrity check and store what it found."""
+    review_ids = [ticket_id for ticket_id, *_ in review_tickets()]
+    store.write_list(by, integrity.problems(), review_ids)
+
+
+def refresh_all():
+    """Refresh every ticket in REVIEW and the REVIEW list, printing each page written."""
+    for ticket_id, *_ in review_tickets():
+        started = time.perf_counter()
+        page = refresh_ticket(ticket_id, "ixd review --refresh")
+        print(f"== {ticket_id}: {page} ({time.perf_counter() - started:.1f} s)")
+    refresh_list("ixd review --refresh")
+    print_review_list()
 
 
 def arrange(page, path):
@@ -212,7 +298,10 @@ def arrange(page, path):
 
 @cli_command
 def review(
-    ticket: Annotated[str, CliOption(positional=True)] = "", no_editor: bool = False, page_only: bool = False
+    ticket: Annotated[str, CliOption(positional=True)] = "",
+    no_editor: bool = False,
+    page_only: bool = False,
+    refresh: bool = False,
 ) -> int:
     """Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
@@ -226,7 +315,12 @@ def review(
     :param ticket: ticket id such as ``craw-29``; omit it to pick one of the tickets in REVIEW, most recently done first, with the count of open tickets depending on it
     :param no_editor: open only the page, leaving VS Code alone
     :param page_only: write the page and print its path; open no browser or editor, move no window
+    :param refresh: recompute and store the ticket's checks (and the REVIEW list's) before opening;
+        with no ticket, refresh every ticket in REVIEW and open nothing
     """
+    if refresh and not ticket:
+        refresh_all()
+        return 0
     ticket_id = ticket or choose()
     if not ticket_id:
         return 0
@@ -234,6 +328,9 @@ def review(
     ticket_path = worktree.ticket_path_for(ticket_id)
     if ticket_path is None:
         raise SystemExit(f"no ticket {ticket_id} under {worktree.TICKET_REPO}/content or done")
+    if refresh:
+        refresh_ticket(ticket_id, "ixd review --refresh")
+        refresh_list("ixd review --refresh")
     data = json.loads(ticket_path.read_text(encoding="utf-8"))
     paths = worktrees_of(ticket_id, data)
     path = paths[0] if paths else None
@@ -241,13 +338,21 @@ def review(
         print(
             f"== worktrees: {', '.join(str(one) for one in paths)}; the page reads the diff of {path.parent.parent.parent.name}"
         )
-    page = review_page.page_path(ticket_id)
-    page.parent.mkdir(parents=True, exist_ok=True)
-    page.write_text(top.with_link_report(review_page.render(data, ticket_path, path), page), encoding="utf-8")
+    record = store.read_record(ticket_id)
+    page = write_page(ticket_id, data, ticket_path, path, record)
     print(f"== page: {page}")
+    if path is not None:
+        if record is None:
+            print(
+                f"== stored checks: none yet; `ixd review {ticket_id} --refresh` or `ixd wt done` writes them"
+            )
+        elif record["stale"]:
+            print(
+                f"== stored checks: stale ({'; '.join(record['stale'])}); `ixd review {ticket_id} --refresh`"
+            )
     if page_only:
         return 0
-    integrity.print_problems()
+    print_review_list()
     if path is None:
         print(f"== VS Code: {ticket_id} has no worktree")
     if desktop.available():

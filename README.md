@@ -260,7 +260,7 @@ already up is left alone, and the proxy is repointed either way.
 Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
 ```
-ixd review [TICKET] [--no-editor] [--page-only]
+ixd review [TICKET] [--no-editor] [--page-only] [--refresh]
 ```
 
 The page, written to ``~/.cache/ixd/review/<ID>.html``, answers why, what, where and how fast
@@ -270,11 +270,26 @@ the measurements from ``tmp/<id>-measurements.json``, the launch entry and scree
 the definition of done. The worktree is the one in each repository the ticket's ``repo`` names.
 It also prints the REVIEW list's problems (a ticket in REVIEW with no worktree or no diff).
 
+Opening a page runs no check: no git, no launch, no transcript scan, no film-site request.
+Every section that comes from a check (boundaries, repeated edits, files to read first, the
+worktree details, the stack, the reference comparison, the film-site links, the REVIEW list's
+problems) is computed by ``ixd wt done`` once the worktree passes, or by ``ixd review <ID>
+--refresh``, and stored beside the page (``~/.cache/ixd/review/<ID>.record.json`` and
+``review-list.json``) with a stamp of the worktree read from its files alone: its HEAD, the
+newest snapshot the snapshot hook took of it, and the times and sizes of the change's files.
+When the worktree no longer matches the stamp, the page shows the stored sections under an alert
+saying what changed and naming ``--refresh``; a ticket never refreshed says so instead. The
+measurements file, the launch-check verdict and the screenshots are read from ``tmp/``
+directly, which their writers keep current. ``code <folder>`` is started without waiting for it.
+
+    with no ticket, refresh every ticket in REVIEW and open nothing
+
 | argument | default | meaning |
 | --- | --- | --- |
 | TICKET | — | ticket id such as ``craw-29``; omit it to pick one of the tickets in REVIEW, most recently done first, with the count of open tickets depending on it |
 | `--no-editor` | off | open only the page, leaving VS Code alone |
 | `--page-only` | off | write the page and print its path; open no browser or editor, move no window |
+| `--refresh` | off | recompute and store the ticket's checks (and the REVIEW list's) before opening; |
 
 ## setup
 

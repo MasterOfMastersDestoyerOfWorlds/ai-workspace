@@ -14,8 +14,9 @@ Every item is a fact the user has found out by clicking, and every one is checka
 * a film ticket has its row on the film site's models page when ``wt done`` marks it ("I don't see
   the armor on the site").
 
-``problems`` is the list ``ixd review`` prints at start-up; ``broken_links`` runs over each page it
-writes; ``require_models_row`` is the ``wt done`` gate. Nothing here edits a ticket: merged work is
+``problems`` is the list ``ixd wt done`` and ``ixd review --refresh`` store and ``ixd review``
+prints at start-up, marked stale once a ticket file changed since; ``broken_links`` runs over each
+page it writes (film-site links only when the writer asks); ``require_models_row`` is the ``wt done`` gate. Nothing here edits a ticket: merged work is
 marked DONE by ``land`` and a wrong state is the user's to settle, so the answer is a printed fact.
 """
 
@@ -97,11 +98,12 @@ def route_answers(url):
         return False
 
 
-def broken_links(text, page):
+def broken_links(text, page, check_site=True):
     """Every link of a generated page that does not resolve.
 
     :param text: the page's HTML
     :param page: where it is written
+    :param check_site: ask the film site about its links (seconds when it is down); False checks files only
     :return: sentences naming the link and why it fails; film-site routes are read only while it is up
     """
     broken = []
@@ -111,7 +113,7 @@ def broken_links(text, page):
         if target is not None:
             if not target.exists():
                 broken.append(f"{link}: no such file {target}")
-        elif link.startswith(FILM_SERVER):
+        elif link.startswith(FILM_SERVER) and check_site:
             site = film_site_up() if site is None else site
             if site and not route_answers(link):
                 broken.append(f"{link}: the film site does not answer it")
@@ -179,17 +181,6 @@ def problems():
             found.append(f"{ticket_id} ({title}) is REVIEW in the store but missing from the review menu")
         found += [f"{ticket_id} ({title}) {state}" for state in ticket_state(ticket_id, ticket)]
     return found
-
-
-def print_problems():
-    """Print the REVIEW list's problems, or one line saying it is sound."""
-    found = problems()
-    if not found:
-        print("== review list: every REVIEW ticket is listed, has a worktree and has a change to review")
-        return
-    print(f"== review list: {len(found)} problem(s)")
-    for line in found:
-        print(f"   {line}")
 
 
 def models_row_ids(film_main):

@@ -9,6 +9,11 @@ what it changes (classes and public signatures, from the worktree diff), which e
 hunk clusters), where to read (files ranked by changed lines that are neither mechanical nor in
 a cluster), and whether anything got slower (the worktree's
 ``tmp/<ticket>-measurements.json``). The ticket's own text follows, collapsed.
+
+The sections that come from a check are computed by :func:`stored_results`, which the writers
+(``ixd wt done``, ``ixd review --refresh``) run and ``_store`` keeps; :func:`render` reads only
+that record, the ticket JSON and the files under the worktree's ``tmp/`` and ``.vscode/``, and
+marks the record stale instead of recomputing it.
 """
 
 import html
@@ -20,6 +25,7 @@ from pathlib import Path
 from ... import diagnostics, launch_check
 from ... import worktree as wt
 from . import _changes as changes
+from . import _store as store
 from . import _top as top
 
 NUMBERED_ITEM = re.compile(r"(?:^|\s)\d+\.\s+")
@@ -243,8 +249,12 @@ def incident_block(ticket):
     )
 
 
-def context_section(ticket, repo):
-    """The plain-words summary, then where the ticket sits: plan phase, stack, links, rulings."""
+def context_section(ticket, stack):
+    """The plain-words summary, then where the ticket sits: plan phase, stack, links, rulings.
+
+    :param ticket: the ticket JSON
+    :param stack: (branch it is stacked on or None, branches stacked on it) as stored by the writer
+    """
     summary = (ticket.get("review-summary") or "").strip()
     if summary:
         body = f'<div class="summary">{paragraphs(summary)}</div>'
@@ -262,7 +272,7 @@ def context_section(ticket, repo):
     phase = PLAN_PHASE.search(description)
     if phase:
         rows.append(("plan", e(phase.group(0))))
-    base, above = stack_of(str(ticket.get("id", "")), repo)
+    base, above = stack
     if base:
         rows.append(("stacked on", linked_ticket(base)))
     if above:
@@ -634,8 +644,79 @@ def worktree_details(path, branch, main_branch):
     return collapsed("Worktree", body)
 
 
-def diff_sections(ticket_id, worktree_path):
-    """The sections read from the worktree, or one line saying why they are missing."""
+def stored_results(ticket_id, worktree_path):
+    """Every section that comes from a check, computed now, for ``_store`` to keep.
+
+    The writers run this (``ixd wt done``, ``ixd review --refresh``); a page read never does.
+
+    :param ticket_id: the ticket id
+    :param worktree_path: the ticket's worktree whose diff the page reads, or None
+    :return: {"sections": [HTML], "worktree": HTML, "branch", "base", "stack": [base, above],
+             "reference": HTML}
+    """
+    try:
+        reference = top.reference_section(ticket_id)
+    except SystemExit as error:  # an ambiguous asset folder must not lose the rest of the page
+        reference = section("Reference and render", f'<p class="muted">{e(error)}</p>', "alert")
+    document = {"sections": [], "worktree": "", "stack": [None, []], "reference": reference}
+    if worktree_path is None:
+        return document
+    try:
+        path, branch, base = wt.resolve_worktree(str(worktree_path))
+    except (SystemExit, OSError) as error:
+        document["sections"] = [section("Change", f'<p class="muted">{e(error)}</p>', "alert")]
+        return document
+    document.update(branch=branch, base=base, stack=list(stack_of(ticket_id, path)))
+    document["worktree"] = worktree_details(path, branch, base)
+    media = media_section(path, branch)
+    try:
+        change = changes.read_change(path, base)
+    except (Exception, SystemExit) as error:  # a git failure must not lose the rest of the page
+        detail = error if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
+        document["sections"] = [
+            media,
+            section("Change", f'<p class="muted">reading the diff failed: {e(detail)}</p>', "alert"),
+        ]
+        return document
+    document["sections"] = [
+        media,
+        boundaries_section(change),
+        clusters_section(change, path),
+        read_first_section(change, path),
+    ]
+    return document
+
+
+def freshness_section(ticket_id, record):
+    """Where the stored sections come from: missing, stale with the reasons, or current (one line)."""
+    refresh = f"<code>ixd review {e(ticket_id)} --refresh</code>"
+    if record is None:
+        return section(
+            "Change not recorded",
+            "<p>No stored review of this worktree's diff: media in the change, boundaries, repeated "
+            "edits, files to read first and the worktree details are written by "
+            f"<code>ixd wt done</code> or {refresh}, never computed when the page is opened.</p>",
+            "alert",
+        )
+    written = f"{e(record.get('by', '?'))} at {e(store.age(record.get('written')))}"
+    if not record.get("stale"):
+        return (
+            f'<p class="muted">Diff sections as written by {written}; the worktree has not changed since.</p>'
+        )
+    return section(
+        "Stale: the worktree changed since these sections were written",
+        f"<p>Written by {written}. {refresh} recomputes them.</p>" + bullet_list(record["stale"]),
+        "alert",
+    )
+
+
+def diff_sections(ticket_id, worktree_path, record):
+    """The sections read from the worktree, or one line saying why they are missing.
+
+    :param ticket_id: the ticket id
+    :param worktree_path: the ticket's worktree, or None
+    :param record: its stored results (``_store.read_record``), or None
+    """
     if worktree_path is None:
         return [
             section(
@@ -644,28 +725,14 @@ def diff_sections(ticket_id, worktree_path):
                 "boundaries, files to read first, measurements and screenshots are skipped.</p>",
             )
         ]
-    try:
-        path, branch, base = wt.resolve_worktree(str(worktree_path))
-    except (SystemExit, OSError) as error:
-        return [section("Change", f'<p class="muted">{e(error)}</p>', "alert")]
-    try:
-        change = changes.read_change(path, base)
-    except (Exception, SystemExit) as error:  # a git failure must not lose the rest of the page
-        detail = error if isinstance(error, SystemExit) else f"{type(error).__name__}: {error}"
-        return [
-            section("Change", f'<p class="muted">reading the diff failed: {e(detail)}</p>', "alert"),
-            measurements_section(path, ticket_id),
-            verification_section(path, branch, ticket_id),
-            worktree_details(path, branch, base),
-        ]
+    path = Path(worktree_path)
+    branch = (record or {}).get("branch") or path.name
     return [
-        media_section(path, branch),
-        boundaries_section(change),
-        clusters_section(change, path),
-        read_first_section(change, path),
+        freshness_section(ticket_id, record),
+        *(record or {}).get("sections", []),
         measurements_section(path, ticket_id),
         verification_section(path, branch, ticket_id),
-        worktree_details(path, branch, base),
+        (record or {}).get("worktree", ""),
     ]
 
 
@@ -721,12 +788,13 @@ def launch_button(ticket_id):
     )
 
 
-def render(ticket, ticket_path, worktree_path):
-    """The whole page for one ticket.
+def render(ticket, ticket_path, worktree_path, record):
+    """The whole page for one ticket, from the ticket, its stored results and the worktree's files.
 
     :param ticket: the ticket JSON
     :param ticket_path: where the ticket JSON lives
     :param worktree_path: the ticket's worktree, or None when it has none
+    :param record: the ticket's stored results (``_store.read_record``), or None
     :return: the HTML document
     """
     ticket_id = ticket.get("id", ticket_path.stem)
@@ -752,18 +820,18 @@ def render(ticket, ticket_path, worktree_path):
         buttons.append(
             f'<a class="button secondary" href="{e(model_url)}">Model row: {e(ticket["model"])}</a>'
         )
-    repo = worktree_path or wt.CODE_ROOT / (next(iter(wt.ticket_repos(ticket)), "Ixdar"))
+    stored = record or {}
     body = [
         f'<header><div class="id">{e(ticket_id)}</div><h1>{e(ticket.get("title", ticket_id))}</h1>'
         f'<div class="meta">{"".join(badges)}</div><div class="buttons">{"".join(buttons)}</div></header>',
-        *top.top_sections(ticket_id),
+        stored.get("reference", ""),
         open_decisions(ticket),
         section(
             "What the user asked",
             bullet_list(ticket.get("user-messages", []), user_message) if ticket.get("user-messages") else "",
         ),
-        context_section(ticket, Path(repo) if Path(repo).is_dir() else None),
-        *diff_sections(str(ticket_id), worktree_path),
+        context_section(ticket, stored.get("stack") or (None, [])),
+        *diff_sections(str(ticket_id), worktree_path, record),
         section("Definition of done", numbered(ticket.get("definition-of-done", ""))),
         section("Todos", bullet_list(ticket.get("todos", [])) if ticket.get("todos") else ""),
         collapsed(

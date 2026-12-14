@@ -71,6 +71,29 @@ def run_code(arguments, cwd):
         return None
 
 
+def start_code(arguments, cwd):
+    """Start the ``code`` command line without waiting for it, from an existing directory.
+
+    :param arguments: arguments after ``code``
+    :param cwd: an existing directory to run it from (see :func:`run_code`)
+    :return: whether it started
+    """
+    program = shutil.which(CODE) or CODE
+    options = {
+        "cwd": str(cwd),
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.DEVNULL,
+        "stderr": subprocess.DEVNULL,
+    }
+    if os.name == "nt":
+        options["creationflags"] = CREATE_NO_WINDOW
+    try:
+        subprocess.Popen([program, *arguments], **options)
+    except OSError:
+        return False
+    return True
+
+
 def window_titles(cwd):
     """The title of every open VS Code window, [] when none is open, None when VS Code did not answer.
 

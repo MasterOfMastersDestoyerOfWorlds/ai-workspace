@@ -11,6 +11,7 @@ from typing import Annotated
 
 from ... import diagnostics, launch_check, perf, review_gates, reuse, watertight, webbuild, worktree
 from ...registry import CliOption, cli_command
+from ..review import review as review_command
 
 VERIFY_TESTS = "verify-tests"
 GEN_DOCS_SOURCE = "ixdar_automation_cli/cli_commands/gen_docs.py"
@@ -541,6 +542,7 @@ def mark_review(branch, path):
     record = path / "tmp" / f"{branch}-done.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"diff": diff_digest(path), "time": time.time()}), encoding="utf-8")
+    store_review_checks(branch, lambda: review_command.refresh_ticket(branch, "ixd wt done"), "page checks")
     pending = []
     for other in worktree.ticket_worktrees(branch):
         if other == path:
@@ -566,4 +568,30 @@ def mark_review(branch, path):
         ["uv", "run", "python", "generate_board.py", "mark", "review", ticket["id"]],
         worktree.TICKET_REPO,
     )
+    store_review_checks(branch, lambda: review_command.refresh_list("ixd wt done"), "REVIEW list check")
     print(f"{ticket['id']} is REVIEW; the user reviews the diff and runs `ixd land {branch}`")
+
+
+def store_review_checks(branch, write, what):
+    """Run one of the review page's writers, so ``ixd review`` only reads; a failure only warns.
+
+    The page's sections that come from a check (the diff's boundaries and clusters, the worktree
+    details, the reference comparison, the REVIEW list) are computed here, when the work is
+    handed back, and stored beside the page; the page marks them stale once the worktree changes.
+
+    :param branch: the ticket's branch, for the message
+    :param write: the writer to run
+    :param what: what it stores, for the message
+    """
+    started = time.perf_counter()
+    try:
+        write()
+    except (
+        Exception,
+        SystemExit,
+    ) as error:  # the review page is a convenience; it must not fail a passed gate
+        print(
+            f"== review {what}: not stored ({type(error).__name__}: {error}); `ixd review {branch} --refresh`"
+        )
+        return
+    print(f"== review {what}: stored for ixd review ({time.perf_counter() - started:.1f} s)")

@@ -7,7 +7,11 @@
   to what came out) at the top of the page.
 * The link report: after the page is rendered, every ``href`` and ``src`` is resolved
   (``ixd/review_integrity.py``) and the ones that do not are listed in an alert at the top, so a dead
-  link is the first thing the page says rather than something the user finds by clicking.
+  link is the first thing the page says rather than something the user finds by clicking. Local
+  links are looked up on every render; film-site links are asked over HTTP only by the writer.
+
+The reference section reads the film worktree's diff, so the writer renders it and the page shows
+the stored HTML (``_store``).
 """
 
 import html
@@ -56,19 +60,33 @@ def reference_section(ticket_id):
     return f'<section{css}><h2>Reference and render</h2><div class="shots">{body}</div></section>'
 
 
-def top_sections(ticket_id):
-    """Every section the page puts directly under its header."""
-    return [reference_section(ticket_id)]
+def film_site_failures(page_html, page):
+    """The page's film-site links that the site does not answer, checked over HTTP.
+
+    A writer's step (``ixd review --refresh``, ``ixd wt done``): asking a server that is down
+    costs seconds, so a page read takes the stored answer instead.
+    """
+    return [
+        line
+        for line in review_integrity.broken_links(page_html, page)
+        if line.startswith(review_integrity.FILM_SERVER)
+    ]
 
 
-def with_link_report(page_html, page):
+def with_link_report(page_html, page, film_failures=()):
     """The page with an alert listing its dead links added at the top of ``<main>``.
+
+    Local links (``file://``, ``vscode://file``) are checked here, which is a file lookup each;
+    film-site links are not asked again, the writer's answer for them is passed in.
 
     :param page_html: the rendered page
     :param page: where the page will be written, which relative links resolve against
+    :param film_failures: the film-site links the writer found dead (``film_site_failures``)
     :return: the HTML, unchanged when every link resolves
     """
-    broken = review_integrity.broken_links(page_html, page)
+    links = review_integrity.LINK.findall(page_html)
+    stored = [line for line in film_failures if any(line.startswith(f"{link}: ") for link in links)]
+    broken = review_integrity.broken_links(page_html, page, check_site=False) + stored
     if not broken:
         return page_html
     items = "".join(f"<li><code>{html.escape(line)}</code></li>" for line in broken[:40])
