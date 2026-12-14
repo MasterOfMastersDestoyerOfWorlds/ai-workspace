@@ -17,7 +17,7 @@ import os
 import re
 from pathlib import Path
 
-from ... import launch_check
+from ... import diagnostics, launch_check
 from ... import worktree as wt
 from . import _changes as changes
 from . import _top as top
@@ -595,6 +595,22 @@ def verification_section(path, branch, ticket_id):
     return section("Verification", body)
 
 
+def media_section(path, branch):
+    """An alert listing the images, videos and meshes the diff adds outside ``tmp/`` that the DoD does
+    not name, the files ``wt done`` refuses; empty when there are none."""
+    ticket = wt.ticket_for(branch) or {}
+    left = diagnostics.unaccounted(diagnostics.added_media(path), ticket.get("definition-of-done", ""))
+    if not left:
+        return ""
+    body = (
+        f"<p>The diff carries {len(left)} file(s) outside tmp/ that <code>ixd wt done</code> refuses: any "
+        "<code>.glb</code> (never in git history; git-ignore it), and images, videos or meshes the definition "
+        "of done does not name.</p>"
+        + bullet_list([finding.describe() for finding in left], lambda item: f"<code>{e(item)}</code>")
+    )
+    return section("Media in the change", body, "alert")
+
+
 def worktree_details(path, branch, main_branch):
     """Branch, distance from its base, the uncommitted files and the last agent note, collapsed."""
     ahead, behind = wt.ahead_behind(path, branch, main_branch)
@@ -643,6 +659,7 @@ def diff_sections(ticket_id, worktree_path):
             worktree_details(path, branch, base),
         ]
     return [
+        media_section(path, branch),
         boundaries_section(change),
         clusters_section(change, path),
         read_first_section(change, path),

@@ -16,8 +16,9 @@ def status(worktree_name: Annotated[str, CliOption(positional=True)] = "") -> in
     prose of the transcript whose tool calls actually worked in this worktree, so an agent picking
     the work up learns what was built and what was left. Refs are the published and archived
     copies of the branch (``origin/<branch>``, ``archive/<branch>``), so nobody reaches for the
-    denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters and
-    probes ``wt done`` refuses unless the ticket's definition of done names them. Papers are the
+    denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters,
+    probes and the images, videos and meshes added outside ``tmp/`` that ``wt done`` refuses unless
+    the ticket's definition of done names them. Papers are the
     files, classes and methods whose comments cite each paper the ticket names, with the section,
     the same list ``wt new`` puts in the brief.
 
@@ -51,7 +52,8 @@ def status(worktree_name: Annotated[str, CliOption(positional=True)] = "") -> in
     if len(changed) > CHANGED_FILE_LINES:
         print(f"  ... {len(changed) - CHANGED_FILE_LINES} more")
     ticket = worktree.ticket_for(branch) or {}
-    left = diagnostics.unaccounted(diagnostics.scan(path), ticket.get("definition-of-done", ""))
+    found = diagnostics.scan(path) + diagnostics.added_media(path)
+    left = diagnostics.unaccounted(found, ticket.get("definition-of-done", ""))
     if left:
         print(f"diagnostics: {len(left)} added and not named in the DoD (wt done refuses them)")
         for finding in left[:CHANGED_FILE_LINES]:

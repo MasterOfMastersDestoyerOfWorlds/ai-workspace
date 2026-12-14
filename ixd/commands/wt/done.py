@@ -67,7 +67,13 @@ def done(
 
     Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
     the diff adds are refused unless the ticket's definition of done names them: strip them, or
-    name them there when they are meant to land. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
+    name them there when they are meant to land. A ``.glb`` the diff adds or edits outside ``tmp/``
+    is refused in every repository with no definition-of-done allowance: GLBs stay out of git
+    history and are git-ignored instead (an ignored file never reaches the diff). Likewise an
+    image, video or other mesh file (png, jpg, obj, blend, mp4) the diff adds outside any ``tmp/``
+    directory is refused, each one listed, unless the definition of done names its path, or its
+    folder two or more levels deep with the trailing slash (an asset a film part or a test fixture
+    needs): screenshots and scratch output belong under ``tmp/``. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
     REVIEW is a claim that the user can verify the work.
 
     A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
@@ -86,7 +92,8 @@ def done(
 
     The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
     <Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
-    any module's ``src/main`` with none named refuses, and so does a failing benchmark or a
+    any module's ``src/main`` with none named refuses (unless every such file is automation code
+    under ``ixdar/automation/``, which no benchmark runs), and so does a failing benchmark or a
     regression the definition of done does not accept with ``Accepts perf regression <Selector>:
     <reason>``. Master's side comes from the newest recorded baseline that still holds (a landed
     ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
@@ -129,6 +136,7 @@ def done(
     worktree.sync(path, branch, main_branch)
     require_ticket_record(path, branch)
     require_no_leftover_diagnostics(path, branch)
+    require_no_stray_media(path, branch)
     require_reuse_checks(path, branch)
     require_no_duplicate_blocks(path)
     review_gates.require_review_gates(path, branch, watertight.require_watertight(path, branch))
@@ -311,6 +319,47 @@ def require_no_leftover_diagnostics(path, branch):
         f"it in the DoD: generate_board.py update {ticket_id} --append-definition-of-done "
         f'"Keeps <identifier>: <why>."'
     )
+
+
+def require_no_stray_media(path, branch):
+    """Refuse a ``.glb`` in the diff outright, and an image, video or mesh file outside ``tmp/`` the definition of done does not name.
+
+    :param path: the worktree directory
+    :param branch: its branch, whose upper-cased name is the ticket id
+    """
+    ticket = worktree.ticket_for(branch) or {}
+    findings = diagnostics.added_media(path)
+    left = diagnostics.unaccounted(findings, ticket.get("definition-of-done", ""))
+    if not left:
+        print(
+            f"== media: {len(findings)} image or mesh file(s) added outside tmp/, all named in the definition of done"
+        )
+        return
+    ticket_id = ticket.get("id", branch.upper())
+    meshes = [finding.path for finding in left if finding.kind == "glb"]
+    others = [finding.path for finding in left if finding.kind != "glb"]
+    message = [f"the diff carries {len(left)} file(s) that must not reach git history; nothing marked."]
+    if meshes:
+        message += [
+            f"{len(meshes)} .glb file(s), which never go into git history (no definition of done allows one):"
+        ]
+        message += [f"  {name}" for name in meshes]
+        message += [
+            "Git-ignore them (`*.glb` in the repository's .gitignore; a worktree forked before master "
+            "ignored them gets it with `ixd wt sync`), or move them under tmp/, or delete them."
+        ]
+    if others:
+        message += [
+            f"{len(others)} image, video or mesh file(s) outside tmp/ the definition of done does not name:"
+        ]
+        message += [f"  {name}" for name in others]
+        message += [
+            "Screenshots and scratch output belong under tmp/ (ignored): move or delete each one. When a file "
+            "is meant to land (an asset a film part or a test fixture needs), name its path, or its folder at "
+            f"least two levels deep with the trailing slash (assets/parts/<part>/), in the DoD: "
+            f'generate_board.py update {ticket_id} --append-definition-of-done "Keeps <path>: <why>."'
+        ]
+    raise SystemExit("\n".join(message))
 
 
 def require_reuse_checks(path, branch):

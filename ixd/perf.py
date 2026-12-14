@@ -66,7 +66,7 @@ import xml.etree.ElementTree as ElementTree
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import perf_records, snapshots, worktree
+from . import launch_check, perf_records, snapshots, worktree
 
 PERF_BENCHMARKS = "perf-benchmarks"
 BASELINE_SLOT = ".perf-baseline"
@@ -612,7 +612,8 @@ def write_sidecar(path, branch, ticket_id, commit, measured_tree, rows, current)
 def check(path, branch, fresh_baseline=False, benchmarks=(), ignore_acceptance=False):
     """Time the ticket's benchmarks against master, print and save the table, refuse on a problem.
 
-    Refuses when the diff touches a module's ``src/main`` and the ticket names no benchmarks, when
+    Refuses when the diff touches a module's ``src/main`` and the ticket names no benchmarks (a
+    change confined to ``ixdar/automation/``, the routes only ixdar-cli calls, needs none), when
     a benchmark fails, errors or matches no test in the worktree, and when one regresses without
     an ``Accepts perf regression <Selector>: <reason>`` line in the definition of done.
 
@@ -629,6 +630,13 @@ def check(path, branch, fresh_baseline=False, benchmarks=(), ignore_acceptance=F
     commit = worktree.git(path, "rev-parse", worktree.main_branch_of(path))
     touched = main_sources_changed(path, commit)
     if not selectors:
+        engine = [name for name in touched if f"src/main/java/{launch_check.AUTOMATION_PACKAGE}" not in name]
+        if touched and not engine:
+            print(
+                f"== perf: the {len(touched)} src/main change(s) are all automation code (routes only ixdar-cli "
+                f"calls, which no benchmark runs) and no perf-benchmarks are named; skipped"
+            )
+            return []
         if touched:
             listing = "\n".join(f"  {name}" for name in touched[:20])
             raise SystemExit(

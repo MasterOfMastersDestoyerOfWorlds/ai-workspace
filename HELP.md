@@ -638,7 +638,13 @@ built once per master commit and cached, and the time the gate adds is printed.
 
 Log lines, public counters, describe/dump helpers, sample limits and ``*Probe.java`` files
 the diff adds are refused unless the ticket's definition of done names them: strip them, or
-name them there when they are meant to land. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
+name them there when they are meant to land. A ``.glb`` the diff adds or edits outside ``tmp/``
+is refused in every repository with no definition-of-done allowance: GLBs stay out of git
+history and are git-ignored instead (an ignored file never reaches the diff). Likewise an
+image, video or other mesh file (png, jpg, obj, blend, mp4) the diff adds outside any ``tmp/``
+directory is refused, each one listed, unless the definition of done names its path, or its
+folder two or more levels deep with the trailing slash (an asset a film part or a test fixture
+needs): screenshots and scratch output belong under ``tmp/``. Every step must pass. A failure stops with the reason and nothing is marked, because a ticket in
 REVIEW is a claim that the user can verify the work.
 
 A ticket's ``verify-tests`` (Maven ``-Dtest`` selectors, set with ``generate_board.py update ID
@@ -657,7 +663,8 @@ goes to ``tmp/<branch>-launch-check.txt``, which the review page shows beside th
 
 The ticket's ``perf-benchmarks`` (``generate_board.py update ID --add-perf-benchmark
 <Selector>``) are then timed against master exactly as ``ixd wt perf`` does: a diff touching
-any module's ``src/main`` with none named refuses, and so does a failing benchmark or a
+any module's ``src/main`` with none named refuses (unless every such file is automation code
+under ``ixdar/automation/``, which no benchmark runs), and so does a failing benchmark or a
 regression the definition of done does not accept with ``Accepts perf regression <Selector>:
 <reason>``. Master's side comes from the newest recorded baseline that still holds (a landed
 ticket's times, or an earlier fresh run, on this machine, with nothing the benchmark reaches
@@ -1063,8 +1070,9 @@ This is what a relaunched agent reads instead of a hand-written brief. The note 
 prose of the transcript whose tool calls actually worked in this worktree, so an agent picking
 the work up learns what was built and what was left. Refs are the published and archived
 copies of the branch (``origin/<branch>``, ``archive/<branch>``), so nobody reaches for the
-denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters and
-probes ``wt done`` refuses unless the ticket's definition of done names them. Papers are the
+denied ``git branch`` or ``git tag`` to find them. Diagnostics are the log lines, counters,
+probes and the images, videos and meshes added outside ``tmp/`` that ``wt done`` refuses unless
+the ticket's definition of done names them. Papers are the
 files, classes and methods whose comments cite each paper the ticket names, with the section,
 the same list ``wt new`` puts in the brief.
 

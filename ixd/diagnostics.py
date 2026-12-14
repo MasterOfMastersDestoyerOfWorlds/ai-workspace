@@ -6,7 +6,8 @@ found here must either be stripped or be named in the ticket's definition of don
 keeping it a decision the user sees instead of an accident.
 
 Only added lines of ``.java`` files count: a line the diff removes or leaves alone is master's
-business, not this change's.
+business, not this change's. Images, videos and meshes the change adds outside ``tmp/`` are
+found the same way (:func:`added_media`) and land only when the definition of done names their path.
 """
 
 import os
@@ -23,6 +24,12 @@ DESCRIBE_METHOD = re.compile(r"\b(?:String|void)\s+((?:describe|dump)\w*)\s*\(")
 SAMPLE_LIMIT = re.compile(r"\b(\w*SAMPLE_LIMIT\w*)\s*=")
 PROBE_FILE = re.compile(r"(?:^|/)test/benchmark/(\w*Probe)\.java$")
 HUNK_HEADER = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+MEDIA_EXTENSIONS = (".png", ".jpg", ".jpeg", ".glb", ".obj", ".blend", ".mp4")
+# Kept out of git history altogether (the user's ruling on TOOL-88): git-ignore it, never name it in a DoD.
+NEVER_TRACKED_EXTENSIONS = (".glb",)
+MEDIA_KINDS = ("media", "glb")
+MEDIA_FOLDER_DEPTH = 2
+NAMED_FOLDER = re.compile(r"[\w.\-/]+/")
 LITERAL_LOOKAHEAD = 3
 IDENTIFIER_WIDTH = 60
 
@@ -37,6 +44,8 @@ class Finding:
     identifier: str
 
     def describe(self):
+        if self.kind in MEDIA_KINDS:
+            return f"{self.path}  {self.kind}"
         return f"{self.path}:{self.line}  {self.kind:<9} {self.identifier}"
 
 
@@ -150,12 +159,71 @@ def scan_added(added):
     return findings
 
 
+def added_media(worktree):
+    """Every image, video or mesh file the change adds outside a ``tmp/`` directory.
+
+    A screenshot or a scratch mesh written beside the code lands with the diff unless something
+    stops it (TOOL-84 reached REVIEW holding fifteen automation screenshots). The added files are
+    the untracked ones git does not ignore plus any tracked file new against HEAD; a git-ignored
+    file never reaches the diff and never counts, and neither does a path with a ``tmp`` directory
+    anywhere in it, which is scratch output. A ``.glb`` is a ``glb`` finding, which no definition of
+    done accepts, and a tracked one the change edits counts too: the user keeps GLBs out of git
+    history entirely, so they are git-ignored instead.
+
+    :param worktree: the worktree directory
+    :return: one ``media`` or ``glb`` finding per file, its identifier the repository-relative path
+    """
+
+    def names(*arguments):
+        listing = subprocess.run(
+            ["git", "-C", str(worktree), *arguments, "-z"],
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+        ).stdout
+        return {path for path in listing.split("\0") if path}
+
+    added = names("ls-files", "--others", "--exclude-standard") | names(
+        "diff", "--name-only", "--diff-filter=A", "HEAD"
+    )
+    edited_meshes = {
+        path
+        for path in names("diff", "--name-only", "--diff-filter=MR", "HEAD")
+        if path.lower().endswith(NEVER_TRACKED_EXTENSIONS)
+    }
+    return [
+        Finding(path, 1, "glb" if path.lower().endswith(NEVER_TRACKED_EXTENSIONS) else "media", path)
+        for path in sorted(added | edited_meshes)
+        if path.lower().endswith(MEDIA_EXTENSIONS) and "tmp" not in Path(path).parts[:-1]
+    ]
+
+
 def unaccounted(findings, definition_of_done):
     """The findings whose identifier the ticket's definition of done does not mention.
 
-    :param findings: output of :func:`scan`
+    A ``media`` finding is also accounted for when the DoD names a folder holding it at least two
+    levels deep, written with its trailing slash (``assets/parts/chair/``), so a film part or a
+    fixture set names its folder once instead of every file; a bare top folder (``assets/``) is
+    too broad to count. A ``glb`` finding is never accounted for, whatever the DoD says.
+
+    :param findings: output of :func:`scan` or :func:`added_media`
     :param definition_of_done: the ticket's DoD text, possibly empty
     :return: the findings still to strip or to name in the DoD
     """
-    text = (definition_of_done or "").lower()
-    return [finding for finding in findings if finding.identifier.lower() not in text]
+    text = (definition_of_done or "").lower().replace("\\", "/")
+    named_folders = set(NAMED_FOLDER.findall(text))
+
+    def named(finding):
+        if finding.kind == "glb":
+            return False
+        if finding.identifier.lower() in text:
+            return True
+        if finding.kind != "media":
+            return False
+        folders = Path(finding.path.lower()).parts[:-1]
+        return any(
+            "/".join(folders[:depth]) + "/" in named_folders
+            for depth in range(MEDIA_FOLDER_DEPTH, len(folders) + 1)
+        )
+
+    return [finding for finding in findings if not named(finding)]
