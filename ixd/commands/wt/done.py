@@ -14,6 +14,14 @@ from ...registry import CliOption, cli_command
 
 VERIFY_TESTS = "verify-tests"
 GEN_DOCS_SOURCE = "ixdar_automation_cli/cli_commands/gen_docs.py"
+AUTOFIX_REPO = "autofix"
+AUTOFIX_RULE = re.compile(
+    r"^src/main/java/ixdar/autofix/(?:checkstyle/(?P<check>\w+Check)|recipes/(?:\w+/)*(?P<recipe>\w+Recipe))\.java$"
+)
+FIXTURE_ROOT = "src/test/resources/fixtures"
+FIXTURE_FILES = ("Before.java", "After.java")
+FIXTURE_HELPER_MARK = "Fixture"
+CHANGED_FILE = re.compile(r"^diff --git a/.+? b/(?P<path>.+)$", re.MULTILINE)
 
 
 @cli_command
@@ -115,6 +123,13 @@ def done(
     rendered screenshot, or the output of the command run). There is no build, no named tests, no
     benchmark and no launch entry there.
 
+    In autofix (the checkstyle checks and OpenRewrite recipes) the gate is its own: Ixdar's named
+    tests, benchmarks and launch entry do not apply. Every check or recipe the change adds or edits
+    needs a fixture pair under ``src/test/resources/fixtures/<Rule>/``: ``Before.java``, the error
+    the rule catches or fixes (a check marks each line it must report with ``// violation``), and
+    ``After.java``, the fixed file it expects, read by a ``<Rule>Test``. Then ``mvn test`` runs the
+    whole suite, which must pass with that test among those run.
+
     A ticket naming several repositories is checked in each: every worktree's pass is recorded in
     its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
     REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;
@@ -142,6 +157,8 @@ def done(
     review_gates.require_review_gates(path, branch, watertight.require_watertight(path, branch))
     if not (path / "pom.xml").exists():
         return finish_without_maven(path, branch)
+    if worktree.main_checkout_of(path).name == AUTOFIX_REPO:
+        return finish_autofix(path, branch, main_branch)
     build(path)
     require_generated_docs_current(path)
     webbuild.require_web_build(path, branch)
@@ -216,6 +233,102 @@ def finish_without_maven(path, branch):
     print(f"== evidence: {len(evidence)} file(s) under tmp/")
     mark_review(branch, path)
     return 0
+
+
+def finish_autofix(path, branch, main_branch):
+    """The gate for an autofix worktree: fixtures for every changed rule, then autofix's own tests.
+
+    Ixdar's verify-tests, benchmarks and launch entry do not apply to the checkstyle and recipe
+    repository. Each check or recipe the change adds or edits needs ``Before.java`` (the error it
+    catches or fixes) and ``After.java`` (the fixed file it expects) under
+    ``src/test/resources/fixtures/<Rule>/``, and a ``<Rule>Test`` that reads them and ran. The whole
+    suite must pass with at least one test run; the counts go to ``tmp/<branch>-autofix-tests.txt``.
+
+    :param path: the worktree directory
+    :param branch: its branch
+    :param main_branch: the branch its change sits on
+    :return: 0 once the worktree's pass is recorded
+    """
+    print(
+        "== autofix: its own build and tests and the rule fixtures; Ixdar's tests, benchmarks and launch entry do not apply"
+    )
+    rules = changed_rules(path, main_branch)
+    require_rule_fixtures(path, rules)
+    started = time.time()
+    worktree.run_step("autofix tests", ["mvn", "-q", "test"], path)
+    suites = {}
+    for report in (path / "target" / "surefire-reports").glob("TEST-*.xml"):
+        if report.stat().st_mtime < started:
+            continue
+        suite = ElementTree.parse(report).getroot()
+        tests = int(suite.get("tests", 0))
+        failed = int(suite.get("failures", 0)) + int(suite.get("errors", 0))
+        suites[report.stem.removeprefix("TEST-").rsplit(".", 1)[-1]] = (tests, failed)
+    run = sum(tests for tests, _ in suites.values())
+    failed = sum(failures for _, failures in suites.values())
+    if run == 0 or failed:
+        raise SystemExit(f"autofix tests: {run} run, {failed} failed; nothing marked.")
+    unrun = [rule for rule in rules if suites.get(f"{rule}Test", (0, 0))[0] == 0]
+    if unrun:
+        raise SystemExit(
+            f"no test ran for {', '.join(unrun)}; nothing marked. Each changed check or recipe needs a "
+            f"<Rule>Test that runs its fixtures."
+        )
+    summary = path / "tmp" / f"{branch}-autofix-tests.txt"
+    summary.parent.mkdir(parents=True, exist_ok=True)
+    summary.write_text(
+        "".join(
+            f"{name}: {tests} run, {failures} failed\n" for name, (tests, failures) in sorted(suites.items())
+        ),
+        encoding="utf-8",
+    )
+    print(
+        f"== autofix tests: {run} run in {len(suites)} class(es), 0 failed; saved to {summary.relative_to(path)}"
+    )
+    mark_review(branch, path)
+    return 0
+
+
+def changed_rules(path, main_branch):
+    """The checks and recipes the change adds or edits, by class name.
+
+    :param path: an autofix worktree
+    :param main_branch: the branch its change sits on
+    :return: rule class names, such as ``SystemPropertyOutsideRegistryCheck``, in diff order
+    """
+    _, diff = worktree.change_diff(path, main_branch)
+    rules = []
+    for match in CHANGED_FILE.finditer(diff):
+        rule = AUTOFIX_RULE.match(match.group("path"))
+        if rule and (path / match.group("path")).is_file():
+            rules.append(rule.group("check") or rule.group("recipe"))
+    return list(dict.fromkeys(rules))
+
+
+def require_rule_fixtures(path, rules):
+    """Refuse a changed check or recipe without its fixture pair and a test that reads it.
+
+    :param path: an autofix worktree
+    :param rules: rule class names from ``changed_rules``
+    """
+    missing = []
+    for rule in rules:
+        folder = path / FIXTURE_ROOT / rule
+        missing += [
+            f"{FIXTURE_ROOT}/{rule}/{name}" for name in FIXTURE_FILES if not (folder / name).is_file()
+        ]
+        tests = list((path / "src" / "test" / "java").rglob(f"{rule}Test.java"))
+        if not any(FIXTURE_HELPER_MARK in test.read_text(encoding="utf-8") for test in tests):
+            missing.append(f"a {rule}Test that reads those fixtures")
+    if missing:
+        raise SystemExit(
+            "a changed check or recipe lacks its fixtures; nothing marked.\n"
+            + "\n".join(f"  {item}" for item in missing)
+            + "\nBefore.java shows the error the rule catches or fixes (a check marks each reported line "
+            "with a trailing `// violation`), After.java the fixed file it expects; the test runs both "
+            "(CheckFixture for a check)."
+        )
+    print(f"== rule fixtures: {len(rules)} changed rule(s), each with Before.java, After.java and its test")
 
 
 def run_named_tests(path, tests):

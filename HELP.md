@@ -686,6 +686,13 @@ passes there) and a tmp/ that holds at least one file, the evidence the change w
 rendered screenshot, or the output of the command run). There is no build, no named tests, no
 benchmark and no launch entry there.
 
+In autofix (the checkstyle checks and OpenRewrite recipes) the gate is its own: Ixdar's named
+tests, benchmarks and launch entry do not apply. Every check or recipe the change adds or edits
+needs a fixture pair under ``src/test/resources/fixtures/<Rule>/``: ``Before.java``, the error
+the rule catches or fixes (a check marks each line it must report with ``// violation``), and
+``After.java``, the fixed file it expects, read by a ``<Rule>Test``. Then ``mvn test`` runs the
+whole suite, which must pass with that test among those run.
+
 A ticket naming several repositories is checked in each: every worktree's pass is recorded in
 its ``tmp/<branch>-done.json`` with a digest of the diff it judged, and the ticket is marked
 REVIEW only by the run that finds every one of its worktrees passed for the diff it holds now;

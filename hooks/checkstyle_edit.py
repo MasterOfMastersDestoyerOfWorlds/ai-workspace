@@ -29,8 +29,11 @@ It also flags a hand-written union-find (a parent array walked to its root, or p
 points at ixdar.numeric.graph.UnionFind: the same day a node re-implemented it inline.
 
 Two more checks hold Ixdar CLAUDE.md's prose rules on added lines. SystemProperty flags a new
-System.getProperty (or Boolean.getBoolean and the like) knob, which the "No system properties"
-section forbids: on 2026-11-22 an agent added one for a debug flag. The comment pass flags a new //
+System.getProperty (or Boolean.getBoolean and the like) knob in a test source, which the "No system
+properties" section forbids: on 2026-11-22 an agent added one for a debug flag. Main sources are left
+to the build's SystemPropertyOutsideRegistryCheck (TOOL-89), which the first pass already reports and
+which allows the reads in ixdar.platform.LaunchProperties, the registry this regex would refuse;
+test sources are outside the build's check, so the regex stays for them. The comment pass flags a new //
 comment, which the "Comments" section defaults to none, and says where it sits: inside a method
 body it is LineComment (keep only a non-obvious why); outside one, at file level or between a
 class's members, it is CommentOutsideMethod, which has no legitimate use: the same agent moved a
@@ -129,7 +132,7 @@ INCREMENTAL_CONFIGURATION_TEXT = """<?xml version="1.0"?>
                 value="\\b(System\\.getProperty|Boolean\\.getBoolean|Integer\\.getInteger|Long\\.getLong)\\s*\\("/>
       <property name="ignoreComments" value="true"/>
       <property name="message"
-                value="A system property knob: Ixdar CLAUDE.md (No system properties) forbids them. Make it a public field on the owning class with a behaviour-describing name, or delete the switch; only properties that choose an input file (ixdar.model, benchmark.off) are allowed."/>
+                value="A system property knob: Ixdar CLAUDE.md (No system properties) forbids them. Make it a public field on the owning class with a behaviour-describing name, or delete the switch; only properties that choose an input file (benchmark.off) are allowed, and a launch input main code reads comes from ixdar.platform.LaunchProperties."/>
     </module>
   </module>
 </module>
@@ -142,6 +145,8 @@ VIOLATION_POSITION = re.compile(r"^[^:]+:(?P<line>\d+):")
 METHOD_VISIBILITY_TAG = "[MethodVisibility]"
 
 FEATURE_ENVY_TAG = "[FeatureEnvy]"
+
+SYSTEM_PROPERTY_TAG = "[SystemProperty]"
 
 MAIN_SOURCE_SEGMENT = os.path.join("src", "main", "java") + os.sep
 
@@ -471,6 +476,8 @@ def new_method_violations(classpath, path):
         if added is not None and not any(number in added for number in lines):
             continue
         if not main_source and line.endswith((METHOD_VISIBILITY_TAG, FEATURE_ENVY_TAG)):
+            continue
+        if main_source and line.endswith(SYSTEM_PROPERTY_TAG):
             continue
         reports.append(line)
     return reports
