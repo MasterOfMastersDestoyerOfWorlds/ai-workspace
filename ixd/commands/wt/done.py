@@ -96,7 +96,10 @@ def require_scene_loaded(path, since):
     :param path: the worktree directory
     :param since: the time the launch began, as from ``time.time()``
     """
-    logs = [log for log in (path / "tmp" / "logs").glob("*.log") if log.stat().st_mtime >= since]
+    # A latest-<scene>.log link whose run is gone is no log of this launch.
+    logs = [
+        log for log in (path / "tmp" / "logs").glob("*.log") if log.exists() and log.stat().st_mtime >= since
+    ]
     failures = [
         f"{log.relative_to(path)}: {line.strip()}"
         for log in logs

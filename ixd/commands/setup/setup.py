@@ -12,6 +12,7 @@ def setup(
     no_tools: bool = False,
     no_maven: bool = False,
     no_blender: bool = False,
+    scene_host: str = "",
 ) -> int:
     """Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
 
@@ -19,13 +20,19 @@ def setup(
     directory holding this checkout, because the other repositories are its siblings. It is written to
     .claude/settings.local.json for Claude sessions and to the shell profile for terminals.
 
+    ``--scene-host user@machine`` runs only its own step: it records where Ixdar scene JVMs run in
+    ~/.config/ixd/machine.json, and ``ixd wt new`` hands it to every new Ixdar worktree.
+
     :param repo_home: where the repositories live, defaulting to the parent of this checkout
     :param dry_run: print every step without running it
     :param no_shell: do not touch the shell profile or the user environment
     :param no_tools: skip installing the commands and difftastic, and syncing the environment
     :param no_maven: skip installing the autofix artifact into ~/.m2
     :param no_blender: skip finding Blender, putting its folder on PATH and recording BLENDER
+    :param scene_host: ssh destination (or ``local`` to clear) that scenes run on; checked with one ssh call, which also lists its Java runtimes against this machine's; does nothing else
     """
+    if scene_host:
+        return machine.record_scene_host(scene_host.strip(), dry_run)
     return machine.prepare(
         given_home=repo_home,
         dry_run=dry_run,

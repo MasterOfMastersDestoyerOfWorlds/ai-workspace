@@ -26,6 +26,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from . import machine
 from .paths import repo_home
 
 PARK_MESSAGE = "ixd wt: parked working tree (temporary)"
@@ -623,9 +624,13 @@ def remove_worktree_record(main_checkout, path):
     "Directory not empty". The caller clears that folder at its end; the branch deletion and the
     ticket mark must not be skipped over it. Only a worktree git still lists is a failure.
 
+    The worktree's scenes are stopped first (:func:`stop_scenes`), on this machine and the scene
+    host, so landing or archiving it leaves no JVM, tunnel or host folder behind.
+
     :param main_checkout: the repository's main checkout
     :param path: the worktree directory
     """
+    stop_scenes(Path(path))
     removal = subprocess.run(
         ["git", "-C", str(main_checkout), "worktree", "remove", "--force", str(path)],
         capture_output=True,
@@ -954,11 +959,84 @@ def entry_for_ticket(worktree, branch):
     return None
 
 
+SCENE_HOST_FILE = Path("tmp") / "scene-host.json"
+SCENE_RECORDS = Path("tmp") / "automation"
+SCENE_HOST_MODULE = Path("ixdar_automation_cli") / "scene_host.py"
+SCENE_HOST_PARENT = "ixd-scenes"
+
+
+def write_scene_host(worktree):
+    """Name this machine's scene host in an Ixdar worktree, so ixdar-cli runs its scenes there.
+
+    The setting is ``ixd setup --scene-host``'s, per machine; the worktree gets it as the untracked
+    ``tmp/scene-host.json`` with its own folder under ``~/ixd-scenes`` on the host. A checkout
+    whose CLI cannot run remote scenes, or a machine with none recorded, gets nothing.
+
+    :param worktree: the worktree directory
+    """
+    host = machine.configured_scene_host()
+    if not host or not (worktree / SCENE_HOST_MODULE).is_file():
+        return
+    path = worktree / SCENE_HOST_FILE
+    path.parent.mkdir(parents=True, exist_ok=True)
+    directory = f"{SCENE_HOST_PARENT}/{worktree.name}"
+    path.write_text(json.dumps({"host": host, "directory": directory}, indent=2) + "\n", encoding="utf-8")
+    print(f"seed:     scenes run on {host} (~/{directory}); {SCENE_HOST_FILE.as_posix()} says so")
+
+
+def stop_scenes(worktree):
+    """Stop the worktree's scenes, local or remote, and delete its folder on the scene host.
+
+    Run before the worktree goes, so nothing it started is left running on either machine:
+    ``ixdar-cli shutdown`` when the worktree has scene records, then one ssh that removes
+    ``~/ixd-scenes/<name>`` on the host ``tmp/scene-host.json`` names. An unreachable host is
+    reported and does not stop the removal.
+
+    :param worktree: the worktree directory
+    """
+    records = worktree / SCENE_RECORDS
+    if records.is_dir() and any(records.glob("*.json")):
+        result = subprocess.run(
+            resolved(["uv", "run", "ixdar-cli", "shutdown"]),
+            cwd=str(worktree),
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        outcome = "stopped" if result.returncode == 0 else f"shutdown failed: {result.stderr.strip()[-500:]}"
+        print(f"== scenes: {outcome}")
+    setting = worktree / SCENE_HOST_FILE
+    if not setting.is_file():
+        return
+    try:
+        host_setting = json.loads(setting.read_text(encoding="utf-8"))
+        host, directory = host_setting["host"], host_setting["directory"]
+    except (ValueError, KeyError) as unreadable:
+        print(f"== scene host: {setting} unreadable ({unreadable}); its folder there is left")
+        return
+    parts = directory.split("/")
+    if len(parts) != 2 or parts[0] != SCENE_HOST_PARENT or parts[1] in ("", ".", "..", "m2"):
+        print(f"== scene host: {directory} is not a worktree folder under ~/{SCENE_HOST_PARENT}; left")
+        return
+    removal = subprocess.run(
+        ["ssh", *machine.SSH_OPTIONS, host, f'rm -rf "$HOME/{directory}"'],
+        capture_output=True,
+        text=True,
+        timeout=120,
+    )
+    if removal.returncode == 0:
+        print(f"== scene host: removed {host}:~/{directory}")
+    else:
+        print(f"== scene host: could not remove {host}:~/{directory} ({removal.stderr.strip()})")
+
+
 def seed_environment(worktree):
     """Create the worktree's Python virtualenv and link the profiler, so the first ixdar-cli call is
-    not a cold install and a launch entry carrying the profiler agent can start."""
+    not a cold install and a launch entry carrying the profiler agent can start; name the
+    machine's scene host when it has one."""
     link_profiler(worktree)
     configure_difftool(worktree)
+    write_scene_host(worktree)
     if not (worktree / "pyproject.toml").exists():
         return
     if not shutil.which("uv"):

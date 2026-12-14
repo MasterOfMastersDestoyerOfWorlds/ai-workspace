@@ -20,8 +20,9 @@ def new(
     field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
     ``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
     leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
-    up front, and difftastic, when installed, becomes the ``git difftool``. The brief lists the
-    worktree paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
+    up front, difftastic, when installed, becomes the ``git difftool``, and an Ixdar worktree gets
+    ``tmp/scene-host.json`` when ``ixd setup --scene-host`` names one. The brief lists the worktree
+    paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
 
     :param ticket: worktree and branch name, usually the ticket id such as craw-27
     :param repo: repository under REPO_HOME that gets the worktree, repeatable; default the ticket's repo

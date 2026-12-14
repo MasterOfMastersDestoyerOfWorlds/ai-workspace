@@ -196,12 +196,16 @@ options:
 ```
 usage: ixd setup [-h] [--repo-home REPO_HOME] [--dry-run] [--no-shell]
                  [--no-tools] [--no-maven] [--no-blender]
+                 [--scene-host SCENE_HOST]
 
 Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
 
 Every step is idempotent, so rerunning after a partial failure is safe. REPO_HOME defaults to the
 directory holding this checkout, because the other repositories are its siblings. It is written to
 .claude/settings.local.json for Claude sessions and to the shell profile for terminals.
+
+``--scene-host user@machine`` runs only its own step: it records where Ixdar scene JVMs run in
+~/.config/ixd/machine.json, and ``ixd wt new`` hands it to every new Ixdar worktree.
 
 options:
   -h, --help            show this help message and exit
@@ -215,6 +219,11 @@ options:
   --no-maven            skip installing the autofix artifact into ~/.m2
   --no-blender          skip finding Blender, putting its folder on PATH and
                         recording BLENDER
+  --scene-host SCENE_HOST
+                        ssh destination (or ``local`` to clear) that scenes
+                        run on; checked with one ssh call, which also lists
+                        its Java runtimes against this machine's; does nothing
+                        else
 ```
 ## ixd ssh
 ```
@@ -569,8 +578,9 @@ The worktree goes in ``.claude/worktrees/<ticket>`` of each repository the ticke
 field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
 ``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
 leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
-up front, and difftastic, when installed, becomes the ``git difftool``. The brief lists the
-worktree paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
+up front, difftastic, when installed, becomes the ``git difftool``, and an Ixdar worktree gets
+``tmp/scene-host.json`` when ``ixd setup --scene-host`` names one. The brief lists the worktree
+paths, the ticket file, the verbs, what is denied, and the code citing the ticket's papers.
 
 positional arguments:
   ticket       worktree and branch name, usually the ticket id such as craw-27

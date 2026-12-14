@@ -13,6 +13,10 @@
 
 Every step is idempotent, so rerunning after a partial failure is safe. Works on Linux, macOS and
 Windows.
+
+`ixd setup --scene-host user@machine` is a separate step: it records the machine Ixdar scene JVMs
+run on in ~/.config/ixd/machine.json (per machine, never tracked), after one ssh call proves the
+host answers and reports its Java; `ixd wt new` copies it into each new Ixdar worktree.
 """
 
 import json
@@ -30,6 +34,105 @@ LOCAL_SETTINGS = WORKSPACE_ROOT / ".claude" / "settings.local.json"
 AUTOFIX_ARTIFACT = Path.home() / ".m2" / "repository" / "IXDAR" / "autofix-tool"
 
 SHELL_PROFILES = {"zsh": ".zshenv", "bash": ".bashrc", "sh": ".profile"}
+
+MACHINE_CONFIG = Path.home() / ".config" / "ixd" / "machine.json"
+SCENE_HOST_KEY = "sceneHost"
+LOCAL_SCENES = "local"
+SSH_OPTIONS = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "LogLevel=ERROR"]
+# One round trip: the host's home, then the first line of each Java it has (macOS lists them all).
+SCENE_HOST_PROBE = (
+    'echo "$HOME"; if [ -x /usr/libexec/java_home ]; then /usr/libexec/java_home -V 2>&1 | '
+    "grep -E '^ +[0-9]' | sed 's/^ *//'; else java -version 2>&1 | head -1; fi"
+)
+
+
+def machine_config(path=MACHINE_CONFIG):
+    """This machine's ixd settings, empty when none were recorded.
+
+    :param path: the config file
+    :return: the decoded settings
+    """
+    if not path.is_file():
+        return {}
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except ValueError:
+        raise SystemExit(f"{path} is not valid JSON; fix or remove it") from None
+
+
+def configured_scene_host(path=MACHINE_CONFIG):
+    """The ``user@machine`` Ixdar scenes run on, or "" when they run locally.
+
+    :param path: the config file
+    :return: the ssh destination
+    """
+    return machine_config(path).get(SCENE_HOST_KEY, "")
+
+
+def java_major(line):
+    """The major version a Java version line names, such as 25 for '25.0.5 (arm64) ...'.
+
+    :param line: one line of ``java_home -V`` or ``java -version``
+    :return: the major version, or 0 when the line names none
+    """
+    match = re.search(r'(?:^|"|version ")(\d+)', line)
+    return int(match.group(1)) if match else 0
+
+
+def local_java_major():
+    """The major version of the ``java`` on this machine's PATH, or 0 without one."""
+    if not shutil.which("java"):
+        return 0
+    result = subprocess.run(["java", "-version"], capture_output=True, text=True)
+    return java_major((result.stderr or result.stdout).strip().splitlines()[0])
+
+
+def record_scene_host(host, dry_run, path=MACHINE_CONFIG):
+    """Record the machine Ixdar scene JVMs run on, after proving ssh reaches it; "local" clears it.
+
+    The one ssh call also lists the host's Java runtimes, and a host without this machine's Java
+    major version is named: Ixdar compiles for that release, so an older host Java cannot load the
+    classes, and a newer one runs them but is not the runtime they were tested on.
+
+    :param host: ``user@machine`` or an ssh alias, or "local"
+    :param dry_run: print what would be recorded without writing it
+    :param path: the config file
+    :return: the exit code: 1 when the host cannot be reached, else 0
+    """
+    print("== scene host")
+    settings = machine_config(path)
+    if host == LOCAL_SCENES:
+        settings.pop(SCENE_HOST_KEY, None)
+        print(f"  {path}: scenes run locally; worktrees made from now on get no tmp/scene-host.json")
+    else:
+        probe = subprocess.run(
+            ["ssh", *SSH_OPTIONS, host, SCENE_HOST_PROBE], capture_output=True, text=True, timeout=60
+        )
+        if probe.returncode != 0:
+            print(f"  ssh {host} failed ({(probe.stderr or probe.stdout).strip()}); nothing recorded")
+            return 1
+        home, *javas = probe.stdout.strip().splitlines()
+        print(f"  ssh {host}: reached, home {home}")
+        wanted = local_java_major()
+        majors = [java_major(line) for line in javas]
+        for line in javas:
+            print(f"  host java: {line}")
+        if wanted and wanted not in majors:
+            newer = [major for major in majors if major > wanted]
+            print(
+                f"  host has no Java {wanted} (this machine's); "
+                + (
+                    f"Java {min(newer)} runs the classes, but install {wanted} to match"
+                    if newer
+                    else "scenes will not start there until it is installed"
+                )
+            )
+        settings[SCENE_HOST_KEY] = host
+        print(f"  {path}: {SCENE_HOST_KEY} = {host}; Ixdar worktrees made from now on run scenes there")
+    if not dry_run:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8")
+    return 0
 
 
 def load_manifest(path=MANIFEST):
