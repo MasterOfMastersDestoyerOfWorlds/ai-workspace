@@ -135,6 +135,21 @@ def finish_without_maven(path, branch):
             f"and run `ixd wt done` again."
         )
     print(f"== evidence: {len(evidence)} file(s) under tmp/")
+    entry = worktree.entry_for_ticket(path, branch) if (path / ".vscode" / "launch.json").is_file() else None
+    if entry is not None:
+        print(
+            f"== launch entry: {entry.get('name')} (scene {entry.get('args')}), run through Ixdar's ixdar-cli"
+        )
+        _, _, main_branch = worktree.resolve_worktree(str(path))
+        places = list(dict.fromkeys([path, *worktree.ticket_worktrees(branch)]))
+        started = time.time()
+        with watertight.ixdar_cli_project(path, branch) as (project, scene_checkout):
+            lines = launch_check.check(
+                path, branch, entry, worktree.ticket_for(branch) or {}, main_branch, places, project=project
+            )
+        for line in lines:
+            print(f"   {line}")
+        require_scene_loaded(scene_checkout, started)
     mark_review(branch, path)
     return 0
 
@@ -522,6 +537,24 @@ def require_launch_entry(path, branch):
     )
 
 
+def require_launch_check_passed(ticket_id):
+    """Refuse REVIEW while the entry the review page's "Open in Ixdar" runs has no passing launch check.
+
+    :param ticket_id: the ticket id
+    """
+    found = launch_check.ticket_entry(ticket_id)
+    if not found:
+        return
+    place, entry = found
+    _, passed, state = launch_check.entry_state(place, entry, ticket_id)
+    if not passed:
+        raise SystemExit(
+            f"the launch entry {entry.get('name')!r} in {place} that the review page opens is {state}; "
+            f"the ticket is not marked. Run `ixd wt done` in {place}, with a java entry that opens the change."
+        )
+    print(f"== launch entry {entry.get('name')!r}: {state}")
+
+
 def diff_digest(path):
     """A digest of the worktree's change as it stands, so a recorded pass goes stale with any edit.
 
@@ -566,6 +599,7 @@ def mark_review(branch, path):
     if not ticket:
         print(f"== ticket: no {branch.upper()} in {worktree.TICKET_REPO}; everything else passed")
         return
+    require_launch_check_passed(ticket["id"])
     worktree.run_step(
         "mark REVIEW",
         ["uv", "run", "python", "generate_board.py", "mark", "review", ticket["id"]],

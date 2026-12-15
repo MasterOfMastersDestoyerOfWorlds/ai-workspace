@@ -736,42 +736,23 @@ def diff_sections(ticket_id, worktree_path, record):
     ]
 
 
-def ticket_launch_entry(ticket_id):
-    """The name of the first launch entry named after the ticket in any of its worktrees, or None.
-
-    Every repository's worktree of that name counts, not only the ticket's own repos: a film
-    ticket renders through an Ixdar worktree, which is where its launch entry lives.
-    """
-    for worktree in sorted(wt.CODE_ROOT.glob(f"*/.claude/worktrees/{ticket_id.lower()}")):
-        try:
-            entry = wt.entry_for_ticket(worktree, ticket_id)
-        except SystemExit:
-            continue
-        if entry:
-            return worktree, entry
-    return None
-
-
 def launch_button(ticket_id):
     """An "Open in Ixdar" button running the ticket's launch entry through the film site's server.
 
     The page is opened from ``file://``, so the button posts to the server's absolute address, the
     same ``/api/ixdar/<id>/open`` the models page's "open in Ixdar" uses; it answers in the page.
     The server runs the first ``<ID>: ...`` entry of the ticket's worktrees, the one found here;
-    the button says whether ``wt done``'s launch check passed that entry as it stands.
+    the button says whether ``wt done``'s launch check passed that entry as it stands. An entry
+    ``ixdar-cli launch`` cannot run (no java scene) gets a line saying so instead of a button.
     """
-    found = ticket_launch_entry(ticket_id)
+    found = launch_check.ticket_entry(ticket_id)
     if not found:
         return ""
     worktree, entry = found
     name = str(entry.get("name"))
-    verdict = launch_check.read_verdict(worktree, ticket_id.lower())
-    if verdict is None:
-        checked = "not yet through wt done's launch check"
-    elif not launch_check.same_entry(verdict[1], entry):
-        checked = f"changed since wt done's launch check ({verdict[0]})"
-    else:
-        checked = f"wt done's launch check: {verdict[0]}"
+    launchable, _, checked = launch_check.entry_state(worktree, entry, ticket_id)
+    if not launchable:
+        return f'<p class="muted">No Open in Ixdar: the launch entry {e(name)} in {e(str(worktree))} is {e(checked)}.</p>'
     url = f"{FILM_SERVER}/api/ixdar/{ticket_id.lower()}/open"
     script = (
         "async function openInIxdar(b){const out=document.getElementById('launch-out');b.disabled=true;"

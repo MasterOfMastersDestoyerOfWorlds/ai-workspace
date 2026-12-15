@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Annotated
 
 from ... import launch_check as gate
-from ... import worktree
+from ... import watertight, worktree
 from ...registry import CliOption, cli_command
 
 
@@ -22,7 +22,8 @@ def launch_check(
     definition of done says ``Launch does not run <Class.method>: <reason>``), open a changed
     ``.dsl`` when no method changed, and load the ``-Dixdar.model`` it sets. The screenshot is
     ``tmp/<branch>-launch.png``, the verdict ``tmp/<branch>-launch-check.txt``, the probe's rows
-    ``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``.
+    ``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``. A film worktree's entry
+    runs through Ixdar's ixdar-cli, in the Ixdar worktree of its name or the master slot.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param entry: the launch entry to run, by exact name, instead of the one named after the ticket
@@ -43,7 +44,12 @@ def launch_check(
             f"no launch entry {entry or branch.upper() + ': ...'} in {path / '.vscode' / 'launch.json'}"
         )
     places = list(dict.fromkeys([path, *worktree.ticket_worktrees(branch)]))
-    for line in gate.check(path, branch, chosen, record, base, places):
+    if (path / "pom.xml").exists():
+        lines = gate.check(path, branch, chosen, record, base, places)
+    else:
+        with watertight.ixdar_cli_project(path, branch) as (project, _):
+            lines = gate.check(path, branch, chosen, record, base, places, project=project)
+    for line in lines:
         print(line)
     print(f"== launch check passed; verdict in tmp/{branch}-launch-check.txt")
     return 0

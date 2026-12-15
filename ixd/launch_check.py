@@ -358,7 +358,7 @@ def launch_payload(stdout):
         return {}
 
 
-def check(path, branch, entry, ticket, base, places):
+def check(path, branch, entry, ticket, base, places, project=None):
     """Run the entry once headless with the probe, and refuse unless it shows the change.
 
     :param path: the worktree directory
@@ -367,6 +367,8 @@ def check(path, branch, entry, ticket, base, places):
     :param ticket: the ticket record, for its definition of done
     :param base: the branch or commit the change is read against
     :param places: every worktree of the ticket, where changed DSLs may sit
+    :param project: the Ixdar project whose ``ixdar-cli`` runs the entry, for a worktree that is
+        not Ixdar's (``watertight.ixdar_cli_project``); None runs the worktree's own
     :return: the verdict lines, also written to ``tmp/<branch>-launch-check.txt``
     """
     tmp = path / "tmp"
@@ -376,7 +378,8 @@ def check(path, branch, entry, ticket, base, places):
     for stale in (shot, verdict_file, report):
         stale.unlink(missing_ok=True)
     changes = changed_java_lines(path, base)
-    command = ["uv", "run", "ixdar-cli", "launch", str(entry.get("name")), "--screenshot", str(shot)]
+    runner = ["uv", "run", *(["--project", str(project)] if project else []), "ixdar-cli"]
+    command = [*runner, "launch", str(entry.get("name")), "--screenshot", str(shot)]
     if changes:
         write_probe_request(path, changes, request, report)
         command += ["--probe-changes", str(request)]
@@ -389,6 +392,7 @@ def check(path, branch, entry, ticket, base, places):
         text=True,
         encoding="utf-8",
         errors="replace",
+        env={key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"},
     )
     seconds = time.time() - started
     payload = launch_payload(result.stdout)
@@ -455,3 +459,48 @@ def read_verdict(path, branch):
 def same_entry(judged, entry):
     """Whether a launch configuration is the one a verdict judged."""
     return all(judged.get(key) == entry.get(key) for key in ENTRY_KEYS)
+
+
+def ticket_entry(ticket_id):
+    """The worktree and launch entry the review page's "Open in Ixdar" runs, or None.
+
+    The first entry named ``<ID>: ...`` in the ticket's worktrees of every repository, Ixdar's
+    first, the order the film site's server (cromwell_movie ``tools/film_models.py``) reads them in.
+
+    :param ticket_id: the ticket id
+    :return: (worktree, launch configuration)
+    """
+    for place in sorted(worktree.CODE_ROOT.glob(f"*/.claude/worktrees/{ticket_id.lower()}")):
+        if not (place / ".vscode" / "launch.json").is_file():
+            continue
+        try:
+            entry = worktree.entry_for_ticket(place, ticket_id)
+        except SystemExit:
+            continue
+        if entry:
+            return place, entry
+    return None
+
+
+def entry_state(place, entry, ticket_id):
+    """Whether the ticket's entry can be opened in Ixdar and whether ``wt done``'s check passed it.
+
+    :param place: the worktree holding the entry
+    :param entry: the launch configuration
+    :param ticket_id: the ticket id, naming the verdict file
+    :return: (whether ``ixdar-cli launch`` can run it, whether a check PASSED it as it stands, the
+        state in words)
+    """
+    if not entry.get("mainClass"):
+        kind = entry.get("type") or "non-java"
+        return (
+            False,
+            False,
+            f"a {kind} entry with no mainClass, not an Ixdar scene: ixdar-cli launch cannot run it",
+        )
+    verdict = read_verdict(place, ticket_id.lower())
+    if verdict is None:
+        return True, False, "not yet through wt done's launch check"
+    if not same_entry(verdict[1], entry):
+        return True, False, f"changed since wt done's launch check ({verdict[0]})"
+    return True, verdict[0] == "PASSED", f"wt done's launch check: {verdict[0]}"

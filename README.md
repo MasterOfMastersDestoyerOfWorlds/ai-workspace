@@ -518,7 +518,8 @@ worktree. The run must enter every method the diff changes under ``src/main/java
 definition of done says ``Launch does not run <Class.method>: <reason>``), open a changed
 ``.dsl`` when no method changed, and load the ``-Dixdar.model`` it sets. The screenshot is
 ``tmp/<branch>-launch.png``, the verdict ``tmp/<branch>-launch-check.txt``, the probe's rows
-``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``.
+``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``. A film worktree's entry
+runs through Ixdar's ixdar-cli, in the Ixdar worktree of its name or the master slot.
 
 | argument | default | meaning |
 | --- | --- | --- |

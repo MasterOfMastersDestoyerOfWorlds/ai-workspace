@@ -53,6 +53,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -373,17 +374,44 @@ def slot_path():
 def scene_checkout(path, branch):
     """Where the scene runs: the ticket's Ixdar worktree when it has one, else the master slot.
 
+    The Ixdar worktree of the branch's name counts even when the ticket's repo field leaves Ixdar
+    out, as ``ixdar-cli`` itself pairs a film worktree with it (``checkout_root``).
+
     :param path: the worktree ``wt done`` runs in (or None for a sweep)
     :param branch: its branch (or "")
     :return: (the checkout, whether it is the ixd-owned slot)
     """
     ixdar = worktree.CODE_ROOT / "Ixdar"
     candidates = [path] if path else []
-    candidates += worktree.ticket_worktrees(branch) if branch else []
+    candidates += (
+        [*worktree.ticket_worktrees(branch), ixdar / ".claude" / "worktrees" / branch] if branch else []
+    )
     for candidate in candidates:
         if candidate and candidate.parent.parent.parent == ixdar and (candidate / "pom.xml").exists():
             return candidate, False
     return slot_path(), True
+
+
+@contextmanager
+def ixdar_cli_project(path, branch):
+    """The Ixdar project whose ``ixdar-cli`` runs a launch entry of a worktree that is not Ixdar's.
+
+    The CLI reads the entry from the working directory's launch.json and builds the Ixdar
+    worktree of the same name when there is one, so master's CLI (the main checkout's) is used for
+    that; with none it builds its own checkout, so the master slot is used, held under its lock.
+
+    :param path: a film worktree
+    :param branch: its branch
+    :return: a context yielding (the directory to pass as ``uv run --project``, the checkout the
+        scene runs in and writes its ``tmp/logs`` to)
+    """
+    checkout, owned = scene_checkout(path, branch)
+    if not owned:
+        yield worktree.CODE_ROOT / "Ixdar", checkout
+        return
+    with perf.BaselineLock(checkout):
+        prepare_slot()
+        yield checkout, checkout
 
 
 def prepare_slot():
