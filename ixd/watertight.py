@@ -12,8 +12,14 @@ each output named by its node id:
   ``final = transform_geometry(geometry=out_stone.geometry)``) has that one output, and the body's
   other ``out_`` nodes belong to the sibling files built for them;
 * otherwise every top-level statement named ``out_<material>`` (``out_stone``, ``out_glass``);
-* in either case the geometry an ``export_mesh`` statement writes (the node ``geometry=`` names,
-  never the export itself, so the check writes no file).
+* in either case the geometry an ``export_mesh`` statement writes (the node ``geometry=`` names).
+
+Exports. Building an output runs the file's ``export_mesh`` lines, so the scene rewrites
+``source.glb``, perhaps from master's build in the shared slot. The check writes no file: every
+export target is copied aside first and put back, bytes and times, when it ends (a target the
+scene created is removed), and a rewrite with different bytes is reported. The review gates
+that want ``preview.png`` and the comparisons newer than ``source.glb`` see what the agent
+exported, and still refuse a preview older than it.
 
 A file with none of them has one output, its last statement, which is what the viewer shows. A file
 of ``def`` groups alone has no output and is passed.
@@ -34,12 +40,18 @@ The marker. An output is open on purpose when its DSL says so, with the reason, 
 on the output's own line (after the statement) or on a comment line directly above it. For an
 ``export_mesh`` the marker may sit on the export line or on the exported node's. ``# open`` and
 ``# open:`` with no reason, or with one word, are refused. Every exemption is printed with its
-reason, and the sweep lists them all.
+reason, and the sweep lists them all. An output marked open with a reason is still counted, but
+when the count fails (a terrain of a hundred thousand grass shells outlasts the scene's
+main-thread limit) it stays exempt, marked "not counted", instead of refusing.
 """
 
+import hashlib
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -62,6 +74,15 @@ MIN_REASON_WORDS = 2
 SCENE_START_SECONDS = 1200
 OUTPUT_TIMEOUT_SECONDS = 600
 EXPORT_FUNCTION = "export_mesh"
+EXPORT_PATH = re.compile(r'\bexport_mesh\s*\([^)]*?\bpath\s*=\s*"([^"]+)"', re.DOTALL)
+DATA_ROOT_VARIABLE = "IXDAR_DATA_ROOT"
+DATA_ROOT_PLACEHOLDER = "${" + DATA_ROOT_VARIABLE + "}"
+DEATH = re.compile(r"OutOfMemoryError|Exception in thread \"main\"|fatal error", re.IGNORECASE)
+FRESH_SCENE_VERTICES = 2_000_000
+# The user's rule: a JVM heap is 4g or 8g, nothing else. Every check scene gets the 8g.
+SCENE_HEAP_GIB = 8
+# Outputs known to outgrow the scene, and the ticket that shrinks them.
+OVERSIZED = {"abbey_whole": "abbey_whole out_stone is DSL-163's overproduction problem"}
 
 
 @dataclass
@@ -112,6 +133,8 @@ class Finding:
         counts = f"{self.boundary_edges} boundary edge(s), {self.non_manifold_edges} non-manifold edge(s)"
         if self.status == "closed":
             return f"closed   {where}: watertight ({self.vertices} vertices, {self.faces} faces)"
+        if self.status == "exempt" and not self.report:
+            return f"exempt   {where}: built, not counted; marked open: {self.detail}"
         if self.status == "exempt":
             return f"exempt   {where}: {counts}; marked open: {self.detail}"
         if self.status == "unreasoned":
@@ -292,17 +315,26 @@ def json_of(text):
         return {}
 
 
-def cli(checkout, *arguments, timeout=OUTPUT_TIMEOUT_SECONDS):
+def cli(checkout, *arguments, timeout=OUTPUT_TIMEOUT_SECONDS, heap_gib=None):
     """Run one ``ixdar-cli`` command in a checkout and read its JSON answer.
 
     :param checkout: the Ixdar checkout whose scene answers
     :param arguments: the command and its flags
     :param timeout: seconds before the call is abandoned
+    :param heap_gib: the maximum heap of a JVM the command starts (``JAVA_TOOL_OPTIONS -Xmx``), or
+        None for the JVM's default (a quarter of the machine's memory)
     :return: (parsed JSON or {}, the command's combined output)
     """
+    environment = None
+    if heap_gib:
+        environment = dict(os.environ)
+        environment["JAVA_TOOL_OPTIONS"] = (
+            f"{environment.get('JAVA_TOOL_OPTIONS', '')} -Xmx{heap_gib}g".strip()
+        )
     result = subprocess.run(
         worktree.resolved(["uv", "run", "ixdar-cli", *arguments]),
         cwd=str(checkout),
+        env=environment,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -369,9 +401,33 @@ def prepare_slot():
 class Scene:
     """One headless ``mesh-viewer`` scene in an Ixdar checkout, started and stopped around the checks."""
 
-    def __init__(self, checkout, owned):
+    def __init__(self, checkout, owned, heap_gib=None):
         self.checkout = checkout
         self.owned = owned
+        self.heap_gib = heap_gib
+        self.built = 0
+
+    def alive(self):
+        """Whether the scene's process still runs."""
+        return bool(live_scenes(self.checkout))
+
+    def cause(self):
+        """The line of the scene's log that says why it stopped (an ``OutOfMemoryError``), or ""."""
+        log = self.checkout / "tmp" / "logs" / f"latest-{SCENE}.log"
+        try:
+            lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            return ""
+        fatal = [line.strip() for line in lines if DEATH.search(line)]
+        return fatal[-1] if fatal else ""
+
+    def died(self, finding):
+        """Raise SceneDied when the scene's process is gone, naming the cause in the finding."""
+        if self.alive():
+            return
+        cause = self.cause() or "the process exited"
+        finding.detail = f"the {SCENE} scene died building it: {cause}"
+        raise SceneDied(finding, cause)
 
     def __enter__(self):
         running = live_scenes(self.checkout)
@@ -383,9 +439,18 @@ class Scene:
                 f"{self.checkout} already has a live scene ({', '.join(running)}); the watertight check "
                 f"needs the checkout's one scene. Stop it with `uv run ixdar-cli shutdown` there and run again."
             )
-        print(f"== watertight: starting the {SCENE} scene in {self.checkout} (builds when the code moved)")
+        heap = f", heap {self.heap_gib} GiB" if self.heap_gib else ""
+        print(
+            f"== watertight: starting the {SCENE} scene in {self.checkout} (builds when the code moved{heap})"
+        )
         data, text = cli(
-            self.checkout, "run-scene", "--scene", SCENE, "--keep-alive", timeout=SCENE_START_SECONDS
+            self.checkout,
+            "run-scene",
+            "--scene",
+            SCENE,
+            "--keep-alive",
+            timeout=SCENE_START_SECONDS,
+            heap_gib=self.heap_gib,
         )
         if data.get("ok") is False or "error" in data:
             raise SystemExit(f"the {SCENE} scene did not start in {self.checkout}:\n{text[-2000:]}")
@@ -410,9 +475,11 @@ class Scene:
             finding.detail = f"timed out after {OUTPUT_TIMEOUT_SECONDS}s building it; the scene was stopped"
             raise SceneLost(finding)
         if not loaded.get("ok"):
+            self.died(finding)
             finding.detail = (loaded.get("error") or text.strip()[-600:] or "no answer").strip()
             return finding
         finding.vertices = int(loaded.get("vertices", 0) or 0)
+        self.built += finding.vertices
         finding.faces = int(loaded.get("faces", 0) or 0)
         if finding.faces == 0:
             finding.status, finding.detail = "empty", "the output has no faces (a curve or point set)"
@@ -425,7 +492,15 @@ class Scene:
             raise SceneLost(finding)
         counts = topology_counts(report)
         if counts is None:
-            finding.detail = f"mesh-topology gave no edge counts: {text.strip()[-400:]}"
+            self.died(finding)
+            failure = f"mesh-topology gave no edge counts: {text.strip()[-400:]}"
+            if reasoned(output.marker):
+                # Built, and open on purpose: the edge count would only confirm the mark.
+                finding.status = "exempt"
+                why = str(report.get("error") or (text.strip().splitlines() or ["no answer"])[-1])[:300]
+                finding.detail = f"{output.marker} (not counted: mesh-topology: {why})"
+            else:
+                finding.detail = failure
             return finding
         finding.boundary_edges, finding.non_manifold_edges = counts
         finding.report = report
@@ -471,6 +546,14 @@ class SceneLost(Exception):
         self.finding = finding
 
 
+class SceneDied(SceneLost):
+    """The scene's process died under an output (out of memory); a fresh scene may build it."""
+
+    def __init__(self, finding, cause):
+        super().__init__(finding)
+        self.cause = cause
+
+
 def topology_counts(report):
     """The boundary and non-manifold edge counts out of a ``mesh-topology`` answer.
 
@@ -482,6 +565,11 @@ def topology_counts(report):
     if boundary is None or non_manifold is None:
         return None
     return int(boundary), int(non_manifold)
+
+
+def reasoned(marker):
+    """Whether an ``# open`` marker gives a reason long enough to exempt its output."""
+    return marker is not None and len(marker.split()) >= MIN_REASON_WORDS
 
 
 def judge(finding):
@@ -496,7 +584,7 @@ def judge(finding):
     marker = finding.output.marker
     if marker is None:
         finding.status = "open"
-    elif len(marker.split()) < MIN_REASON_WORDS:
+    elif not reasoned(marker):
         finding.status = "unreasoned"
         finding.detail = marker
     else:
@@ -523,6 +611,148 @@ def built_sibling(file, output):
         if candidate.is_file():
             return candidate
     return None
+
+
+def export_targets(file):
+    """The files a DSL's ``export_mesh`` lines write, as the scene resolves them.
+
+    A path is forward from the DSL file's folder, or below ``${IXDAR_DATA_ROOT}`` (skipped when the
+    variable is unset, as the scene then writes elsewhere); a path given by a group parameter is
+    not a literal and is not found.
+
+    :param file: the DSL file, absolute
+    :return: absolute paths
+    """
+    targets = []
+    for path in EXPORT_PATH.findall(file.read_text(encoding="utf-8", errors="replace")):
+        if path.startswith(DATA_ROOT_PLACEHOLDER):
+            root = os.environ.get(DATA_ROOT_VARIABLE)
+            if root:
+                targets.append(Path(root) / path[len(DATA_ROOT_PLACEHOLDER) :].lstrip("/\\"))
+        else:
+            targets.append(file.parent / path)
+    return targets
+
+
+def digest(path):
+    """The SHA-256 of a file's bytes."""
+    hasher = hashlib.sha256()
+    with open(path, "rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            hasher.update(block)
+    return hasher.hexdigest()
+
+
+class KeptExports:
+    """Put every export the check's scene writes back as it was: same bytes, same times.
+
+    Building an output reruns the file's ``export_mesh`` lines, and the scene that does it may be
+    master's build in the shared slot, whose mesh can differ from the ticket's (DSL-157's chair
+    lost its labels that way). The check counts; it never writes the ticket's files. So each
+    export target is copied aside before the scene starts and copied back, times included, when
+    the check ends; a target that did not exist before is removed. The review gates that want
+    ``preview.png`` newer than ``source.glb`` then see the file the agent exported.
+    """
+
+    def __init__(self, files):
+        self.targets = list(
+            dict.fromkeys(target.resolve() for file in files for target in export_targets(file))
+        )
+        self.aside = None
+        self.saved = {}
+
+    def __enter__(self):
+        self.aside = Path(tempfile.mkdtemp(prefix="ixd-watertight-exports-"))
+        for number, target in enumerate(self.targets):
+            if target.is_file():
+                copy = self.aside / f"{number}{target.suffix}"
+                shutil.copy2(target, copy)
+                self.saved[target] = (copy, digest(copy))
+        return self
+
+    def __exit__(self, *_):
+        for target in self.targets:
+            if target not in self.saved:
+                if target.is_file():
+                    target.unlink()
+                    print(f"== watertight: removed {target}, which the scene's export_mesh wrote")
+                continue
+            copy, sha = self.saved[target]
+            if target.is_file() and target.stat().st_mtime_ns == copy.stat().st_mtime_ns:
+                continue
+            changed = not target.is_file() or digest(target) != sha
+            shutil.copy2(copy, target)
+            print(
+                f"== watertight: {target} put back as exported"
+                + (
+                    " (the scene's export_mesh wrote different bytes: the DSL, built here, no longer "
+                    "makes the mesh on disk)"
+                    if changed
+                    else " (the scene rewrote the same bytes)"
+                )
+            )
+        shutil.rmtree(self.aside, ignore_errors=True)
+
+
+def out_of_memory(finding, cause):
+    """The one infrastructure refusal of an output that killed a fresh scene too."""
+    known = OVERSIZED.get(finding.file.stem)
+    finding.detail = (
+        f"INFRASTRUCTURE: out of memory at {SCENE_HEAP_GIB}g, twice (the second time in a fresh "
+        f"scene): {cause or 'the scene exited'}" + (f"; {known}" if known else "")
+    )
+    return finding
+
+
+def count_all(work, checkout, owned):
+    """Count each output in a scene, starting a fresh scene when one dies or has built a lot.
+
+    One scene builds output after output, and the heap an earlier file's graph left behind can
+    take a scene down on a whole-building mesh. So a new file starts a fresh scene once the old
+    one has built ``FRESH_SCENE_VERTICES``, and a scene that dies under an output (an
+    ``OutOfMemoryError``) is replaced by a fresh one, at the same ``SCENE_HEAP_GIB`` heap, and the
+    output built once more; an output that kills that scene too is one infrastructure refusal,
+    "out of memory", and the rest carry on.
+
+    :param work: (file, Output) pairs in order
+    :param checkout: the Ixdar checkout the scenes run in
+    :param owned: whether it is the ixd-owned slot
+    :return: the Findings in order
+    """
+    findings = []
+    scene = None
+    last_file = None
+    try:
+        for file, output in work:
+            if scene is not None and file != last_file and scene.built > FRESH_SCENE_VERTICES:
+                print(f"== watertight: the scene built {scene.built} vertices; a fresh one for {file.name}")
+                scene.__exit__()
+                scene = None
+            last_file = file
+            started = time.time()
+            for attempt in (1, 2):
+                if scene is None:
+                    scene = Scene(checkout, owned, heap_gib=SCENE_HEAP_GIB).__enter__()
+                try:
+                    finding = scene.count(file, output)
+                    break
+                except SceneDied as died:
+                    finding, cause, scene = died.finding, died.cause, None
+                    if attempt == 1:
+                        print(
+                            f"== watertight: INFRASTRUCTURE: {finding.detail}; building it again in a fresh scene"
+                        )
+                    else:
+                        out_of_memory(finding, cause)
+                except SceneLost as lost:
+                    finding, scene = lost.finding, None
+                    break
+            findings.append(finding)
+            print(f"   [{time.time() - started:5.1f}s] {finding.describe()}")
+    finally:
+        if scene is not None:
+            scene.__exit__()
+    return findings
 
 
 def check_files(files, scene_host):
@@ -553,30 +783,13 @@ def check_files(files, scene_host):
     if not work:
         return findings
     checkout, owned = scene_host
-    lock = perf.BaselineLock(checkout) if owned else None
-    if lock:
-        lock.__enter__()
-    try:
+    # One run per checkout at a time, the shared slot and a ticket's own worktree alike: a second
+    # run would stop or reload the first one's scene. The lock is held until the holder exits.
+    with perf.BaselineLock(checkout):
         if owned:
             prepare_slot()
-        with Scene(checkout, owned) as scene:
-            for file, output in work:
-                started = time.time()
-                try:
-                    finding = scene.count(file, output)
-                except SceneLost as lost:
-                    findings.append(lost.finding)
-                    for rest_file, rest_output in work[len(findings) :]:
-                        findings.append(
-                            Finding(rest_file, rest_output, "failed", detail="not run: the scene was stopped")
-                        )
-                    break
-                findings.append(finding)
-                print(f"   [{time.time() - started:5.1f}s] {finding.describe()}")
-    finally:
-        if lock:
-            lock.__exit__()
-    return findings
+        with KeptExports(dict.fromkeys(file for file, _ in work)):
+            return count_all(work, checkout, owned)
 
 
 def changed_production_files(path, branch):

@@ -284,10 +284,12 @@ def require_acceptance(path, branch, findings):
             continue
         for finding in [one for one in findings if one.file.name.split(".")[0] == stem]:
             sheet = sheet_for(finding.output.node, sheets)
+            where = f"{finding.file}:{finding.output.line} node {finding.output.node}"
+            if sheet is not None and not finding.report and finding.status == "exempt":
+                print(f"== acceptance: {where}: not counted (marked open), its sheet is not checked")
             if sheet is None or not finding.report:
                 continue
             passes, failures = judge_sheet(finding, sheet)
-            where = f"{finding.file}:{finding.output.line} node {finding.output.node}"
             print(f"== acceptance: {where}: {'; '.join(passes) or 'nothing checked'}")
             refused += [f"{where}: {failure}" for failure in failures]
     if not files:

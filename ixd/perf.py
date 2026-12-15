@@ -272,7 +272,7 @@ class BaselineLock:
                 os.close(handle)
                 return self
             except FileExistsError:
-                if time.time() - self.file.stat().st_mtime > LOCK_STALE_SECONDS:
+                if self.stale():
                     self.file.unlink(missing_ok=True)
                     continue
                 if not announced:
@@ -280,8 +280,38 @@ class BaselineLock:
                     announced = True
                 time.sleep(LOCK_POLL_SECONDS)
 
+    def stale(self):
+        """Whether the lock's holder is gone: its process no longer runs, or (no pid) it is old.
+
+        A live holder is never broken, however long it runs: a watertight run over sixty
+        whole-building DSLs outlasts any age limit, and breaking its lock let a second ticket stop
+        the first one's scene.
+        """
+        try:
+            text = self.file.read_text(encoding="utf-8").strip()
+            age = time.time() - self.file.stat().st_mtime
+        except OSError:
+            return False
+        if text.isdigit():
+            return not process_alive(int(text))
+        return age > LOCK_STALE_SECONDS
+
     def __exit__(self, *_):
         self.file.unlink(missing_ok=True)
+
+
+def process_alive(pid):
+    """Whether a process with this id runs on this machine."""
+    if os.name == "nt":
+        listing = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True)
+        return str(pid) in listing.stdout.split()
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def cache_file(commit):
