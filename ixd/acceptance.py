@@ -116,7 +116,7 @@ def gather_sheets(path, branch, stem):
 
 def film_roots(branch):
     """The ticket's cromwell_movie worktrees."""
-    candidate = worktree.CODE_ROOT / watertight.PRODUCTION_REPO / ".claude" / "worktrees" / branch
+    candidate = worktree.worktree_slot(worktree.CODE_ROOT / watertight.PRODUCTION_REPO, branch)
     return [candidate] if (candidate / ".git").exists() else []
 
 

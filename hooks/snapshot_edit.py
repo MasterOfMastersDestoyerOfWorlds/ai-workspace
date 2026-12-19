@@ -2,7 +2,7 @@
 """PreToolUse hook: snapshot a worktree before any tool call that may change it.
 
 Runs before Edit, Write, MultiEdit, NotebookEdit and Bash. When the call reaches into a linked
-worktree under ``<repo>/.claude/worktrees/`` (the file it edits, a worktree path in the shell
+worktree under ``<repo>/.ixd/worktrees/`` (the file it edits, a worktree path in the shell
 command, or the directory the command runs in), the worktree's uncommitted state is saved as
 ``refs/snapshots/<branch>/<n>`` by ``ixd/snapshots.py``, unless nothing changed since the last
 snapshot. ``ixd wt snapshots`` and ``ixd wt restore`` bring the work back.

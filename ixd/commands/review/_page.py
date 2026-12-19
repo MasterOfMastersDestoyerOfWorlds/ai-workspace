@@ -25,6 +25,7 @@ from pathlib import Path
 from ... import diagnostics, launch_check
 from ... import worktree as wt
 from . import _changes as changes
+from . import _launch
 from . import _store as store
 from . import _top as top
 
@@ -737,14 +738,7 @@ def diff_sections(ticket_id, worktree_path, record):
 
 
 def launch_button(ticket_id):
-    """An "Open in Ixdar" button running the ticket's launch entry through the film site's server.
-
-    The page is opened from ``file://``, so the button posts to the server's absolute address, the
-    same ``/api/ixdar/<id>/open`` the models page's "open in Ixdar" uses; it answers in the page.
-    The server runs the first ``<ID>: ...`` entry of the ticket's worktrees, the one found here;
-    the button says whether ``wt done``'s launch check passed that entry as it stands. An entry
-    ``ixdar-cli launch`` cannot run (no java scene) gets a line saying so instead of a button.
-    """
+    """Launch the reviewed scene directly on Windows. Other platforms use the film site."""
     found = launch_check.ticket_entry(ticket_id)
     if not found:
         return ""
@@ -753,6 +747,15 @@ def launch_button(ticket_id):
     launchable, _, checked = launch_check.entry_state(worktree, entry, ticket_id)
     if not launchable:
         return f'<p class="muted">No Open in Ixdar: the launch entry {e(name)} in {e(str(worktree))} is {e(checked)}.</p>'
+    if os.name == "nt":
+        try:
+            href = _launch.link(ticket_id, worktree, entry)
+        except (OSError, ValueError) as error:
+            return f'<p class="muted">Cannot register the local Ixdar launcher: {e(error)}</p>'
+        return (
+            f'<a class="button" href="{e(href)}" title="{e(name)}">Open in Ixdar: {e(name)}</a>'
+            f'<span class="muted">{e(checked)}</span>'
+        )
     url = f"{FILM_SERVER}/api/ixdar/{ticket_id.lower()}/open"
     script = (
         "async function openInIxdar(b){const out=document.getElementById('launch-out');b.disabled=true;"

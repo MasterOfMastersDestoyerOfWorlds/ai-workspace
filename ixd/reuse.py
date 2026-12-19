@@ -21,7 +21,6 @@ HEAD_NODE_ID = r'@MeshNodeAnnotation\([[:space:]]*id[[:space:]]*=[[:space:]]*"[^
 PUBLIC_TYPE = (
     r"^public\s+(?:(?:final|abstract|sealed|non-sealed|static)\s+)*(?:class|record|interface|enum)\s+{}\b"
 )
-DUPLICATE_BLOCK_TAG = "[DuplicateBlock]"
 SEARCHED = re.compile(r"^(?P<name>[^:]+):\s*searched (?P<searched>.+?); closest ", re.DOTALL)
 HOOKS = Path(__file__).resolve().parents[1] / "hooks"
 
@@ -137,14 +136,29 @@ def unused_nodes(path, others=()):
     return sorted(node for node in nodes if not re.search(rf"\b{re.escape(node)}\s*\(", text))
 
 
-def duplicate_blocks(path):
-    """The DuplicateBlock reports for the lines the worktree's diff adds, main and test sources.
-
-    :param path: the worktree directory
-    :return: one report line per added block that repeats code the module or the change has
-    """
+def java_reports(path):
+    """Check all added Java lines, including untracked sources, independent of the editing client."""
     if str(HOOKS) not in sys.path:
         sys.path.insert(0, str(HOOKS))
+    import checkstyle_edit
     import method_index
+    import java_reuse
 
-    return [report for report in method_index.diff_reports(str(path)) if report.endswith(DUPLICATE_BLOCK_TAG)]
+    indexes = {}
+    reports = method_index.diff_reports(str(path), indexes)
+    changed = sorted(method_index.changed_sources(str(path)))
+    for suggestion in java_reuse.suggestions(changed, indexes=indexes):
+        print(f"  advisory: {suggestion}")
+    classpaths = {}
+    for source in changed:
+        if not Path(source).is_file():
+            continue
+        root, pom = checkstyle_edit.find_ixdar_root(source)
+        if not root:
+            continue
+        if root not in classpaths:
+            classpaths[root] = checkstyle_edit.resolve_classpath(pom)
+        reports.extend(checkstyle_edit.new_method_violations(classpaths[root], source))
+        reports.extend(checkstyle_edit.public_single_caller_violations(root, source))
+        reports.extend(checkstyle_edit.comment_violations(source))
+    return reports

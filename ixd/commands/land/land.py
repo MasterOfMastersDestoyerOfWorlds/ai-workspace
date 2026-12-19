@@ -109,7 +109,7 @@ class Landing:
 def naming_repository(slot, multiple):
     """Name the repository that refused, when a land spans several and none has merged yet.
 
-    :param slot: the worktree being checked, whose ``.claude/worktrees/<name>`` parents give the repository
+    :param slot: the worktree being checked, whose ``.ixd/worktrees/<name>`` parents give the repository
     :param multiple: whether the ticket lands in more than one repository
     """
     try:
@@ -507,7 +507,7 @@ def clean_up_leftover(slot, main_checkout):
     branch and an unmarked ticket; when the branch is already in the main branch, both are finished
     here. Nothing is merged here, and an unmerged branch is left alone.
 
-    :param slot: the ``.claude/worktrees/<name>`` directory
+    :param slot: the ``.ixd/worktrees/<name>`` directory
     :param main_checkout: the repository's main checkout
     """
     branch = worktree.git(main_checkout, "show-ref", "--verify", f"refs/heads/{slot.name}", check=False)

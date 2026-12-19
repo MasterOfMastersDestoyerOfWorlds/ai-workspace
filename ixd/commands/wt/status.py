@@ -12,8 +12,8 @@ CHANGED_FILE_LINES = 40
 def status(worktree_name: Annotated[str, CliOption(positional=True)] = "") -> int:
     """Show the branch, its refs, the changed files, added diagnostics, cited papers, and the last agent note.
 
-    What a relaunched agent reads instead of a hand-written brief. The note is the closing prose of
-    the transcript that worked in this worktree. Refs are ``origin/<branch>`` and
+    Shows the latest explicit wt handoff, falling back to the last Claude transcript note
+    for this worktree. Refs are ``origin/<branch>`` and
     ``archive/<branch>``. Diagnostics are what ``wt done`` refuses unless the definition of done
     names them: log lines, counters, probes, and media outside ``tmp/``. Papers are the code citing
     each paper the ticket names. A ticket's worktrees in other repositories are on an ``also:`` line.

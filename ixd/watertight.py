@@ -26,7 +26,7 @@ of ``def`` groups alone has no output and is passed.
 
 Counting. Nothing here counts edges. The scene is Ixdar's ``mesh-viewer``, driven by
 ``ixdar-cli mesh-dsl --name <file> --node <id>``, and the answer is ``ixdar-cli mesh-topology``'s:
-its boundary loops and non-manifold edges. The scene runs in ``<Ixdar>/.claude/worktrees/.watertight``,
+its boundary loops and non-manifold edges. The scene runs in ``<Ixdar>/.ixd/worktrees/.watertight``,
 a detached checkout of Ixdar's master that ixd keeps and builds (the user's main checkout and the
 IDE's output stay alone), or in the ticket's own Ixdar worktree when it has one, so a node the
 ticket adds is there.
@@ -368,7 +368,7 @@ def live_scenes(checkout):
 
 def slot_path():
     """The scratch checkout of Ixdar's master the check runs scenes in."""
-    return worktree.CODE_ROOT / "Ixdar" / ".claude" / "worktrees" / SLOT
+    return worktree.worktree_slot(worktree.CODE_ROOT / "Ixdar", SLOT)
 
 
 def scene_checkout(path, branch):
@@ -384,7 +384,7 @@ def scene_checkout(path, branch):
     ixdar = worktree.CODE_ROOT / "Ixdar"
     candidates = [path] if path else []
     candidates += (
-        [*worktree.ticket_worktrees(branch), ixdar / ".claude" / "worktrees" / branch] if branch else []
+        [*worktree.ticket_worktrees(branch), worktree.worktree_slot(ixdar, branch)] if branch else []
     )
     for candidate in candidates:
         if candidate and candidate.parent.parent.parent == ixdar and (candidate / "pom.xml").exists():

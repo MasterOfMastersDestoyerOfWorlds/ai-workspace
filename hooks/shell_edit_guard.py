@@ -156,7 +156,7 @@ def python_script_texts(command, bodies):
             scripts.append(body)
     for segment in split_segments(command):
         tokens = tokenize(segment)
-        if program_name(tokens) not in PYTHON_PROGRAMS:
+        if not tokens or program_name(tokens).lower().removesuffix(".exe") not in PYTHON_PROGRAMS:
             continue
         for index, token in enumerate(tokens):
             if token == "-c" and index + 1 < len(tokens):
@@ -179,6 +179,17 @@ def script_path_literals(script):
 def find_violation(command, cwd):
     """Returns a reason and the advice to print, or None when the command may run."""
     stripped, bodies = strip_heredoc_bodies(command)
+
+    for match in re.finditer(
+        r"""(?ix)(?:^|[;|\n&{])\s*(?:set-content|add-content|out-file|tee-object)\b"""
+        r"""\s+(?:-(?:literalpath|filepath|path)\s+)?("[^"]+"|'[^']+'|[^\s;|]+)""",
+        stripped,
+    ):
+        target = match.group(1).strip("'\"")
+        if classify_path(target, cwd) in (PROTECTED, UNKNOWN) and (
+            looks_like_source(target) or target.startswith("$")
+        ):
+            return (f"PowerShell writes {target} through the shell", EDIT_ADVICE)
 
     for script in python_script_texts(stripped, bodies):
         if not script_writes_files(script):

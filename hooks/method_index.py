@@ -96,7 +96,7 @@ BLOCK_GAP = 60
 
 BLOCK_DRIFT = 40
 
-INDEX_VERSION = f"8-{KGRAM}-{WINNOW}"
+INDEX_VERSION = f"10-{KGRAM}-{WINNOW}"
 
 # Tokens a declarative statement may hold besides identifiers and literals: calls, string
 # concatenation, an assignment or a return. Anything else (arithmetic, a comparison, a lambda, a
@@ -279,14 +279,17 @@ def matching_texts(texts, index):
 def body_hash(tokens):
     """A hash of a body with identifiers and literals replaced, or None when it is too short.
 
-    The names of called methods stay: with them gone, every loop copying one array into another
-    hashes alike whatever it reads.
+    Keep called method names and give each other identifier a stable slot in order of use.
+    Renaming a variable preserves a match, but multiplying two inputs differs from squaring one.
     """
     normalised = []
+    slots = {}
     for position, (kind, text, _) in enumerate(tokens):
         if kind == "ident":
             called = position + 1 < len(tokens) and tokens[position + 1][1] == "("
-            normalised.append(text if text in KEYWORDS or called else "I")
+            normalised.append(
+                text if text in KEYWORDS or called else slots.setdefault(text, f"#{len(slots)}")
+            )
         elif kind in ("number", "string", "char", "text"):
             normalised.append("L")
         else:
@@ -294,6 +297,25 @@ def body_hash(tokens):
     if len(normalised) < MIN_BODY_TOKENS:
         return None
     return hashlib.sha1(" ".join(normalised).encode()).hexdigest()[:16]
+
+
+def short_calculation(body, parameters):
+    """Match small computations with renamed parameters while retaining constants and operand order."""
+    if not body or not parameters or not 12 <= len(body) < MIN_BODY_TOKENS:
+        return None
+    if sum(token in {"+", "-", "*", "/", "%", "|", "&", "^"} for _, token, _ in body) < 2:
+        return None
+    names = {name: f"#{i}" for i, (_, name) in enumerate(parameters)}
+    tokens = []
+    for kind, token, _ in body:
+        if kind in ("string", "text", "char"):
+            return None
+        if kind == "ident" and (not tokens or tokens[-1] != "."):
+            token = names.get(token, token)
+        tokens.append(token)
+    if "return" not in tokens or not any(token.startswith("#") for token in tokens):
+        return None
+    return " ".join(tokens)
 
 
 def declarative_literals(tokens):
@@ -604,6 +626,8 @@ def parse_members(tokens, index, end, enclosing, result, line_of):
                     "override": "Override" in annotations,
                     "annotated": bool(annotations),
                     "hash": body_hash(body) if body else None,
+                    "public": "public" in modifiers,
+                    "calculation": short_calculation(body, parameters) if "static" in modifiers else None,
                     "calls": called_names(body) if body else [],
                 }
             )
@@ -868,7 +892,7 @@ def producer_of(index, kind, parameter_types, candidate_words):
     return None
 
 
-def added_method_reports(path, added):
+def added_method_reports(path, added, index=None):
     """The "did you mean" reports for methods whose declaration line ``added`` holds.
 
     ``added`` is None when the whole file is new. Overrides and annotated methods are skipped: an
@@ -877,7 +901,7 @@ def added_method_reports(path, added):
     root = module_root(path)
     if root is None:
         return []
-    index = load_index(root)
+    index = index or load_index(root)
     relative = os.path.relpath(os.path.abspath(path), root)
     entry = index.files.get(relative)
     if entry is None:
@@ -1117,21 +1141,18 @@ def changed_sources(module):
     """The Java files the checkout's uncommitted diff touches under a module, each with its added
     lines (None for an untracked file)."""
     found = {}
-    try:
-        diff = subprocess.run(
-            ["git", "-C", module, "diff", "-U0", "--relative", "HEAD", "--", "*.java"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.splitlines()
-        untracked = subprocess.run(
-            ["git", "-C", module, "ls-files", "--others", "--exclude-standard", "--", "*.java"],
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.splitlines()
-    except (OSError, subprocess.SubprocessError):
-        return found
+    diff = subprocess.run(
+        ["git", "-C", module, "diff", "--no-renames", "-U0", "--relative", "HEAD", "--", "*.java"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    untracked = subprocess.run(
+        ["git", "-C", module, "ls-files", "--others", "--exclude-standard", "--", "*.java"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
     current = None
     for raw in diff:
         if raw.startswith("+++ "):
@@ -1158,7 +1179,7 @@ def block_targets(index, module, main_root, extra):
     return targets
 
 
-def added_block_reports(path, added):
+def added_block_reports(path, added, index=None):
     """The DuplicateBlock reports for blocks the change adds to one main or test source.
 
     The added code is checked against its own file, the change's other files and every body of
@@ -1168,7 +1189,7 @@ def added_block_reports(path, added):
     if located is None:
         return []
     module, main_root = located
-    index = load_index(main_root)
+    index = index or load_index(main_root)
     parsed = read_source(path, True)
     if parsed is None:
         return []
@@ -1187,7 +1208,7 @@ def added_block_reports(path, added):
     return block_report_lines(block_clones(queries, targets, print_lookup(wanted, targets), change))
 
 
-def diff_reports(checkout):
+def diff_reports(checkout, indexes=None):
     """Every DuplicateHelper and DuplicateBlock report on the lines a checkout's diff adds."""
     reports = []
     by_module = {}
@@ -1197,6 +1218,8 @@ def diff_reports(checkout):
             by_module.setdefault(located, {})[path] = added
     for (module, main_root), changed in sorted(by_module.items()):
         index = load_index(main_root)
+        if indexes is not None:
+            indexes[main_root] = index
         parsed = {path: read_source(path, True) for path in changed}
         parsed = {path: entry for path, entry in parsed.items() if entry is not None}
         targets = block_targets(index, module, main_root, parsed)
@@ -1208,7 +1231,7 @@ def diff_reports(checkout):
         wanted = {value for _, body, _ in queries for value in body["hashes"]}
         for path in sorted(parsed):
             if path.startswith(main_root + os.sep):
-                reports.extend(added_method_reports(path, changed[path]))
+                reports.extend(added_method_reports(path, changed[path], index))
         change = {source_label(module, main_root, path) for path in parsed}
         lookup = print_lookup(wanted, targets)
         reports.extend(block_report_lines(block_clones(queries, targets, lookup, change)))

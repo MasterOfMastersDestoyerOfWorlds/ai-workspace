@@ -1,6 +1,6 @@
 """Files an agent left in a main checkout, which only ever holds the user's own work.
 
-Agents work in linked worktrees under ``<repo>/.claude/worktrees/``. A render, a screenshot or an
+Agents work in linked worktrees under ``<repo>/.ixd/worktrees/``. A render, a screenshot or an
 export that lands in the main checkout of Ixdar or cromwell_movie is a leak: the user finds
 "random glb files in the master checkout" and cleans them by hand. The rule is deterministic:
 
@@ -11,7 +11,7 @@ export that lands in the main checkout of Ixdar or cromwell_movie is a leak: the
   user edits those too;
 * but only when the file is newer than the oldest open worktree of that repository, so the user's
   own older edits are never blamed, only files that appeared while agents ran;
-* ``tmp/``, ``.claude/worktrees/`` and the worktrees themselves are never counted.
+* ``tmp/``, ``.ixd/worktrees/`` and the worktrees themselves are never counted.
 
 ``leaks`` is the scan. ``hooks/main_checkout_guard.py`` runs it after tool calls and refuses writes
 of those extensions into a main checkout; ``wt done`` runs it as a gate (``require_clean_checkouts``).
@@ -29,8 +29,6 @@ GUARDED_REPOS = ("Ixdar", "cromwell_movie")
 ARTIFACT_SUFFIXES = (".glb", ".obj", ".blend", ".png", ".mp4")
 SCREENSHOT_FOLDER = "screenshots"
 IGNORED_FOLDERS = ("tmp", ".claude")
-WORKTREES = Path(".claude") / "worktrees"
-GITIGNORE_LINE = ".claude/worktrees"
 
 
 @dataclass
@@ -57,10 +55,12 @@ def oldest_worktree_time(main):
     :param main: the repository's main checkout
     :return: seconds since the epoch of the oldest worktree's ``.git`` file
     """
-    folder = main / WORKTREES
-    if not folder.is_dir():
-        return None
-    stamps = [(entry / ".git").stat().st_mtime for entry in folder.iterdir() if (entry / ".git").is_file()]
+    stamps = [
+        marker.stat().st_mtime
+        for folder in paths.WORKTREE_DIRS
+        for marker in (main / folder).glob("*/.git")
+        if marker.is_file()
+    ]
     return min(stamps) if stamps else None
 
 
@@ -114,7 +114,7 @@ def leaks(repos=GUARDED_REPOS):
         if since is None:
             continue
         for code, name in status_entries(main):
-            if name.split("/")[0] in IGNORED_FOLDERS:
+            if name.split("/")[0] in IGNORED_FOLDERS or name.startswith(".ixd/worktrees/"):
                 continue
             untracked = code == "??"
             if untracked and not is_artifact(name):
@@ -136,16 +136,18 @@ def split_leaks(found):
 
 
 def missing_gitignore_lines(repos=GUARDED_REPOS):
-    """The guarded repositories whose ``.gitignore`` does not ignore ``.claude/worktrees``.
+    """Report missing ignore rules for the legacy layout and active ixd worktrees.
 
     :param repos: repository names under the repo home
-    :return: the names whose ignore file lacks the line
+    :return: pairs of repository and missing ignore path
     """
     return [
-        repo
+        (repo, folder)
         for repo in repos
+        for folder in paths.WORKTREE_DIRS
+        if folder == paths.WORKTREE_DIRS[0] or (paths.repo_path(repo) / folder).is_dir()
         if subprocess.run(
-            ["git", "-C", str(paths.repo_path(repo)), "check-ignore", "-q", f"{GITIGNORE_LINE}/probe/file"]
+            ["git", "-C", str(paths.repo_path(repo)), "check-ignore", "-q", f"{folder.as_posix()}/probe/file"]
         ).returncode
         != 0
     ]
@@ -167,6 +169,8 @@ def main_checkout_target(path):
         main = paths.repo_path(repo).resolve()
         if main != resolved and main in resolved.parents:
             relative = resolved.relative_to(main).as_posix()
+            if relative.startswith(".ixd/worktrees/"):
+                continue
             if relative.split("/")[0] not in IGNORED_FOLDERS and is_artifact(relative):
                 return repo
     return None
@@ -185,7 +189,7 @@ def require_clean_checkouts(branch):
     repos = [
         repo
         for repo in GUARDED_REPOS
-        if repo in named or (paths.repo_path(repo) / WORKTREES / branch / ".git").exists()
+        if repo in named or (paths.worktree_slot(paths.repo_path(repo), branch) / ".git").exists()
     ]
     if not repos:
         print(f"== main checkouts: {branch} works in neither Ixdar nor cromwell_movie, nothing to guard")
@@ -206,7 +210,7 @@ def require_clean_checkouts(branch):
     lines = [f"  {leak.describe()}" for leak in found[:30]]
     if len(found) > 30:
         lines.append(f"  ... and {len(found) - 30} more")
-    lines += [f"  {repo}/.gitignore has no `{GITIGNORE_LINE}` line" for repo in missing]
+    lines += [f"  {repo}/.gitignore has no `{folder.as_posix()}` line" for repo, folder in missing]
     raise SystemExit(
         f"{len(found)} file(s) in a main checkout came from an agent run, so nothing is marked.\n"
         + "\n".join(lines)

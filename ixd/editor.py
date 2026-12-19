@@ -403,10 +403,10 @@ def close_and_remove_after_exit(folder, main_checkout, ticket):
 
 
 def worktree_main_checkout(path):
-    """The main checkout when the path lies in a linked worktree (``<main>/.claude/worktrees/<name>``), else None."""
+    """The main checkout when the path lies in a linked worktree (``<main>/.ixd/worktrees/<name>``), else None."""
     parts = Path(path).resolve().parts
     for index in range(len(parts) - 2):
-        if parts[index : index + 2] == (".claude", "worktrees"):
+        if parts[index : index + 2] in ((".claude", "worktrees"), (".ixd", "worktrees")):
             return Path(*parts[:index])
     return None
 

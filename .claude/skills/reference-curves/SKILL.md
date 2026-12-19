@@ -29,7 +29,8 @@ Read `dsl-modelling` (grammar, nodes, step 7: only finished work goes to the use
 
 ## 2. Major curves
 
-- Run `ixdar-cli surface-ridges --mesh <reference> --levels <coarse>` so only the big ridges and
+- Run `ixdar-cli surface-ridges --mesh <reference> --coarser <n>` (levels left out below the full
+  fit; 2 or 3 for a Trellis mesh) and a higher `--strength` so only the big ridges and
   valleys come out, with its 3D curve export (`.dsl` of curve statements in world space). Until
   that export is on master, the ticket that adds it is the blocker: say so, don't trace by eye.
 - Add each principal view's silhouette and the sharp feature edges.
@@ -55,7 +56,7 @@ Read `dsl-modelling` (grammar, nodes, step 7: only finished work goes to the use
 
 ## 5. Fine detail, a second pass
 
-- Run `surface-ridges` again at a fine level on the carved or detailed regions only.
+- Run `surface-ridges` again at `--coarser 0` (the full fit) on the carved or detailed regions only.
 - The short lines become grooves and relief: displacement along valleys, raised beads along ridges,
   or `stroke-sculpt` strokes along them.
 

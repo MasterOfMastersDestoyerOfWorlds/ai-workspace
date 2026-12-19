@@ -26,7 +26,11 @@ def main():
     if not session or not log.exists():
         return 0
     offsets = log.parent / "events-seen"
-    offsets.mkdir(exist_ok=True)
+    if "--workspace-offsets" in sys.argv:
+        from ixd.paths import WORKSPACE_ROOT
+
+        offsets = WORKSPACE_ROOT / "tmp" / "codex-hooks" / "events-seen"
+    offsets.mkdir(parents=True, exist_ok=True)
     marker = offsets / session
     end = log.stat().st_size
     start = int(marker.read_text() or 0) if marker.exists() else end

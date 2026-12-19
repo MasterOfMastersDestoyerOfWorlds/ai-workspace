@@ -16,7 +16,7 @@ edit do not look new. The two are compared as multisets: one more error at a pla
 has one is an addition too. Only the additions refuse; once master builds clean its set is empty
 and any error refuses.
 
-Master's side. It builds in the perf baseline checkout (``.claude/worktrees/.perf-baseline``,
+Master's side. It builds in the perf baseline checkout (``.ixd/worktrees/.perf-baseline``,
 under its lock, moved to master's commit by ``perf.prepare_baseline``) once per master commit,
 and its error set is cached in ``~/.cache/ixd/teavm-baseline/<master commit>.json``; a later
 ticket on the same master only builds its own worktree. A master build that failed without

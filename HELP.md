@@ -9,6 +9,7 @@ Workspace commands: worktrees, landing, machine setup and transcript statistics.
 
 positional arguments:
   command
+    agent     doctor, sync
     board     Regenerate BOARD.md from the ticket store and open it in the
               browser as a page.
     compare   Write tmp/<ID>-compare-<n>.png for a film ticket: each reference
@@ -26,10 +27,48 @@ positional arguments:
     ssh       setup
     stats     Print wall time by activity, thinking pauses, slow calls, errors
               and repeated command shapes.
-    wt        abort, archive, clusters, commit, continue, done, gates, launch-
-              add, launch-check, launch-list, new, perf, reset, restore,
-              snapshots, stage-checkpoint, stage-cluster, stage-like, stage-
-              moves, status, sync, watertight, watertight-sweep
+    wt        abort, archive, clusters, commit, continue, done, gates,
+              handoff, launch-add, launch-check, launch-list, migrate, new,
+              perf, reset, restore, snapshots, stage-checkpoint, stage-
+              cluster, stage-like, stage-moves, status, sync, watertight,
+              watertight-sweep
+
+options:
+  -h, --help  show this help message and exit
+```
+## ixd agent
+```
+usage: ixd agent [-h] subcommand ...
+
+agent: doctor, sync
+
+positional arguments:
+  subcommand
+    doctor    Check skill entry points, hook files and local prerequisites
+              without running hooks.
+    sync      Refresh Claude and Codex skill entry points from skills/.
+
+options:
+  -h, --help  show this help message and exit
+```
+### ixd agent doctor
+```
+usage: ixd agent doctor [-h]
+
+Check skill entry points, hook files and local prerequisites without running hooks.
+
+This cannot verify client trust, sandbox grants or live event delivery.
+
+options:
+  -h, --help  show this help message and exit
+```
+### ixd agent sync
+```
+usage: ixd agent sync [-h]
+
+Refresh Claude and Codex skill entry points from skills/.
+
+Only generated entries can be replaced. Edit the shared sources first.
 
 options:
   -h, --help  show this help message and exit
@@ -294,10 +333,10 @@ options:
 ```
 usage: ixd wt [-h] subcommand ...
 
-wt: abort, archive, clusters, commit, continue, done, gates, launch-add,
-launch-check, launch-list, new, perf, reset, restore, snapshots, stage-
-checkpoint, stage-cluster, stage-like, stage-moves, status, sync, watertight,
-watertight-sweep
+wt: abort, archive, clusters, commit, continue, done, gates, handoff, launch-
+add, launch-check, launch-list, migrate, new, perf, reset, restore, snapshots,
+stage-checkpoint, stage-cluster, stage-like, stage-moves, status, sync,
+watertight, watertight-sweep
 
 positional arguments:
   subcommand
@@ -315,12 +354,16 @@ positional arguments:
                       ticket REVIEW once all of them pass.
     gates             Run the deterministic review gates of ``wt done`` on a
                       worktree, without syncing, building or marking it.
+    handoff           Save a dated handoff for wt status, or print the latest
+                      one.
     launch-add        Add one entry to the Ixdar worktree's
                       .vscode/launch.json, keeping the file's comments.
     launch-check      Run the ticket's launch entry once with the changed-
                       method probe and refuse unless it shows the change.
     launch-list       Print the launch entry names this worktree offers, with
                       their scene arguments.
+    migrate           Move registered legacy worktrees to .ixd/worktrees,
+                      grouped by name.
     new               Create the worktree and branch off the main branch, seed
                       it, and print the agent brief.
     perf              Run the ticket's perf-benchmarks in the worktree,
@@ -464,7 +507,7 @@ Run every gate on a worktree's change and mark its ticket REVIEW once all of the
 
 Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
 media the definition of done does not name; new nodes or classes with no reuse check or no
-caller; duplicate blocks; a production mesh that is not watertight; a film part failing its
+caller; Java edit violations and duplicate blocks; a production mesh that is not watertight; a film part failing its
 review gates. Then build, check the generated docs and the web bundle, run the ticket's
 verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
 refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
@@ -500,6 +543,23 @@ options:
   -h, --help     show this help message and exit
   --skip-build   do not build the outputs headless; the acceptance sheet is
                  then not read
+```
+### ixd wt handoff
+```
+usage: ixd wt handoff [-h] [--note NOTE] worktree_name
+
+Save a dated handoff for wt status, or print the latest one.
+
+Notes stay in the linked checkout's ignored tmp/ixd-handoffs folder. They survive client changes
+on this machine and disappear with the checkout. Keep permanent decisions in the ticket.
+
+positional arguments:
+  worktree_name  worktree path or bare ticket name
+
+options:
+  -h, --help     show this help message and exit
+  --note NOTE    progress, checks, evidence and remaining work, omitted to
+                 read
 ```
 ### ixd wt launch-add
 ```
@@ -569,13 +629,32 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
 ```
+### ixd wt migrate
+```
+usage: ixd wt migrate [-h] [--dry-run] [--all] [--exclude EXCLUDE] [ticket]
+
+Move registered legacy worktrees to .ixd/worktrees, grouped by name.
+
+Keeps compatibility links for existing environments. Saves snapshots and verifies
+Git state and changed files. Stops on failure and attempts to reverse that group.
+Reports go under reports/migrations. Close programs using the folders first.
+
+positional arguments:
+  ticket             one worktree name across all repositories
+
+options:
+  -h, --help         show this help message and exit
+  --dry-run          check paths and Git metadata without moving anything
+  --all              migrate all remaining registered legacy worktrees
+  --exclude EXCLUDE  skip a worktree group currently in use, repeatable
+```
 ### ixd wt new
 ```
 usage: ixd wt new [-h] [--repo REPO] [--base BASE] ticket
 
 Create the worktree and branch off the main branch, seed it, and print the agent brief.
 
-The worktree goes in ``.claude/worktrees/<ticket>`` of each repository the ticket's ``repo``
+The worktree goes in ``.ixd/worktrees`` by default in each repository the ticket's ``repo``
 field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
 ``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
 leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
@@ -604,7 +683,7 @@ Run the ticket's perf-benchmarks in the worktree, compare with master's baseline
 
 The same check ``wt done`` runs; this never marks or changes the ticket. Each selector runs once
 in the worktree against master's newest recorded baseline that still holds, or against two
-fresh master runs in ``.claude/worktrees/.perf-baseline`` when none does. A reading slower than
+fresh master runs in ``.ixd/worktrees/.perf-baseline`` when none does. A reading slower than
 the baseline by more than its noise is re-measured in pairs with master, which alone decide.
 The table goes to ``tmp/<ticket>-perf.txt`` and ``.json``; a failure, or a regression the user
 did not accept in the definition of done, refuses. The rules are in ``ixd/perf.py``.
@@ -767,8 +846,8 @@ usage: ixd wt status [-h] [worktree_name]
 
 Show the branch, its refs, the changed files, added diagnostics, cited papers, and the last agent note.
 
-What a relaunched agent reads instead of a hand-written brief. The note is the closing prose of
-the transcript that worked in this worktree. Refs are ``origin/<branch>`` and
+Shows the latest explicit wt handoff, falling back to the last Claude transcript note
+for this worktree. Refs are ``origin/<branch>`` and
 ``archive/<branch>``. Diagnostics are what ``wt done`` refuses unless the definition of done
 names them: log lines, counters, probes, and media outside ``tmp/``. Papers are the code citing
 each paper the ticket names. A ticket's worktrees in other repositories are on an ``also:`` line.
@@ -815,7 +894,7 @@ The same gate ``wt done`` runs: every output (``out_<material>``, ``final``, eac
 of a ``.dsl`` the ticket changes under cromwell_movie's ``assets/`` or ``dsl/`` is counted by
 ``ixdar-cli mesh-topology`` and must have no boundary or non-manifold edge. An output is exempt
 when its DSL line, or the comment line above, says ``# open: <reason>``. The scene runs in the
-ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.claude/worktrees/.watertight``.
+ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.ixd/worktrees/.watertight``.
 A refusal names the file, line, node and counts; the rules are in ``ixd/watertight.py``.
 
 positional arguments:

@@ -16,7 +16,7 @@ def new(
 ) -> int:
     """Create the worktree and branch off the main branch, seed it, and print the agent brief.
 
-    The worktree goes in ``.claude/worktrees/<ticket>`` of each repository the ticket's ``repo``
+    The worktree goes in ``.ixd/worktrees`` by default in each repository the ticket's ``repo``
     field names (Ixdar when there is no ticket), on a branch named after the ticket, which is how
     ``wt done`` and ``land`` find the ticket. All repositories are checked first, so a missing one
     leaves nothing behind, and existing worktrees of the ticket are kept. The virtualenv is created
@@ -36,7 +36,7 @@ def new(
     present = [one for one in repositories if has_worktree(one, name)]
     if present and len(present) < len(repositories):
         for one in present:
-            print(f"kept:     {one / '.claude' / 'worktrees' / name} (already there)")
+            print(f"kept:     {worktree.worktree_slot(one, name)} (already there)")
         repositories = [one for one in repositories if one not in present]
     for repository in repositories:
         check_free(repository, name)
@@ -50,9 +50,9 @@ def has_worktree(repository, name):
 
     :param repository: the repository's main checkout
     :param name: the worktree and branch name
-    :return: True when ``.claude/worktrees/<name>`` exists and is checked out on branch ``name``
+    :return: True when the selected slot exists and is checked out on branch ``name``
     """
-    path = repository / ".claude" / "worktrees" / name
+    path = worktree.worktree_slot(repository, name)
     if not path.exists():
         return False
     return worktree.git(path, "branch", "--show-current", check=False).strip() == name
@@ -66,7 +66,11 @@ def check_free(repository, name):
     """
     if not (repository / ".git").exists():
         raise SystemExit(f"{repository} is not a git repository")
-    path = repository / ".claude" / "worktrees" / name
+    path = worktree.worktree_slot(repository, name)
+    if path.parent.parent.name == ".ixd" and not worktree.git(
+        repository, "check-ignore", ".ixd/worktrees/probe/file", check=False
+    ):
+        raise SystemExit(f"Ignore .ixd/worktrees/ in {repository} before using the ixd layout")
     if path.exists():
         raise SystemExit(f"{path} already exists; pick another name or work in the one that is there")
     existing = worktree.git(repository, "rev-parse", "--verify", "--quiet", f"refs/heads/{name}", check=False)
@@ -84,7 +88,7 @@ def create(repository, name, base):
     :param base: the branch to stack on, or ""
     """
     main_branch = worktree.main_branch_of(repository)
-    path = repository / ".claude" / "worktrees" / name
+    path = worktree.worktree_slot(repository, name)
     start = main_branch
     if base:
         start = base.strip().lower()

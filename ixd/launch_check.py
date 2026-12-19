@@ -470,7 +470,13 @@ def ticket_entry(ticket_id):
     :param ticket_id: the ticket id
     :return: (worktree, launch configuration)
     """
-    for place in sorted(worktree.CODE_ROOT.glob(f"*/.claude/worktrees/{ticket_id.lower()}")):
+    for place in sorted(
+        {
+            slot.resolve()
+            for folder in worktree.WORKTREE_DIRS
+            for slot in worktree.CODE_ROOT.glob(f"*/{folder.as_posix()}/{ticket_id.lower()}")
+        }
+    ):
         if not (place / ".vscode" / "launch.json").is_file():
             continue
         try:

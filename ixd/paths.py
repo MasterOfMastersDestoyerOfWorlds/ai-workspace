@@ -20,6 +20,23 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 
 MANIFEST = WORKSPACE_ROOT / "repos.json"
 
+WORKTREE_DIRS = (Path(".claude/worktrees"), Path(".ixd/worktrees"))
+
+
+def worktree_slot(repository, name):
+    """Keep existing slots in place regardless of the preference for new ones."""
+    slots = [repository / folder / name for folder in WORKTREE_DIRS]
+    for slot in reversed(slots):
+        if (slot / ".git").is_file():
+            return slot
+    for slot in slots:
+        if slot.exists():
+            return slot
+    layout = os.environ.get("IXD_WORKTREE_LAYOUT", "ixd")
+    if layout not in ("legacy", "ixd"):
+        raise SystemExit("IXD_WORKTREE_LAYOUT must be legacy or ixd")
+    return slots[1 if layout == "ixd" else 0]
+
 
 def repo_home():
     """The directory that holds every repository, as an absolute path."""

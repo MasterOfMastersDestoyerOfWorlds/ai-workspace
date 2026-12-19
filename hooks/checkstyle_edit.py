@@ -61,6 +61,7 @@ Its index is cached under ~/.cache, so only the first edit in a module pays the 
 tests in Ixdar's unit suite.
 """
 
+import json
 import os
 import re
 import shutil
@@ -75,7 +76,8 @@ sys.path.insert(1, os.path.dirname(HOOKS_DIR))
 
 from hook_common import block, read_event  # noqa: E402
 from ixd.paths import repo_path  # noqa: E402
-from method_index import added_block_reports, added_method_reports  # noqa: E402
+from java_reuse import suggestions as reuse_suggestions  # noqa: E402
+from method_index import added_block_reports, added_method_reports, module_root, load_index  # noqa: E402
 
 CACHE_DIR = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
@@ -377,6 +379,8 @@ def run_checkstyle(classpath, path, configuration=CHECKSTYLE_CONFIGURATION):
     # clean file.
     if "Unable to create Root Module" in output or "unable to parse configuration" in output:
         raise ClasspathUnavailable(f"checkstyle could not load {configuration}: {output.strip()[:300]}")
+    if finished.returncode and not any(VIOLATION_LINE.match(line.strip()) for line in output.splitlines()):
+        raise ClasspathUnavailable(f"checkstyle failed: {output.strip()[:300]}")
     return output
 
 
@@ -519,17 +523,27 @@ def public_single_caller_violations(root, path):
     for number, name in candidates:
         try:
             found = subprocess.run(
-                ["grep", "-rHE", "--include=*.java", CALL_OF_TEMPLATE.format(name), *main_trees],
+                [
+                    "git",
+                    "-C",
+                    root,
+                    "grep",
+                    "--untracked",
+                    "-IE",
+                    "-e",
+                    CALL_OF_TEMPLATE.format(name),
+                    "--",
+                    *(os.path.relpath(tree, root).replace(os.sep, "/") + "/*.java" for tree in main_trees),
+                ],
                 capture_output=True,
                 text=True,
                 timeout=CHECKSTYLE_TIMEOUT_SECONDS,
                 check=False,
             )
-        except (OSError, subprocess.SubprocessError):
-            continue
-        # grep exits 1 for no match and 2 for an error; an error must not read as "no callers".
+        except (OSError, subprocess.SubprocessError) as error:
+            raise ClasspathUnavailable(f"caller search failed: {error}") from error
         if found.returncode > 1:
-            continue
+            raise ClasspathUnavailable(f"caller search failed: {found.stderr}")
         declaration = re.compile(DECLARATION_OF_TEMPLATE.format(re.escape(name)))
         call = re.compile(CALL_OF_TEMPLATE.format(re.escape(name)))
         # A public method another class calls is an API, whatever its caller count; the case
@@ -542,7 +556,7 @@ def public_single_caller_violations(root, path):
             if declaration.match(text):
                 continue
             count = len(call.findall(text))
-            if os.path.realpath(source_file) == own_file:
+            if os.path.realpath(os.path.join(root, source_file)) == own_file:
                 own_calls += count
             else:
                 other_calls += count
@@ -556,14 +570,14 @@ def public_single_caller_violations(root, path):
     return reports
 
 
-def duplicate_helper_violations(path):
+def duplicate_helper_violations(path, index=None):
     """Returns the "did you mean" reports for main-source methods this change adds, and the
     DuplicateBlock reports for blocks it adds to a main or test source."""
     added = added_lines(path)
-    blocks = added_block_reports(path, added)
+    blocks = added_block_reports(path, added, index)
     if MAIN_SOURCE_SEGMENT not in os.path.abspath(path):
         return blocks
-    return added_method_reports(path, added) + blocks
+    return added_method_reports(path, added, index) + blocks
 
 
 def comment_violations(path):
@@ -663,11 +677,13 @@ def main():
     try:
         classpath = resolve_classpath(pom_text)
         violations = violation_lines(run_checkstyle(classpath, path), path)
+        main_root = module_root(path)
+        index = load_index(main_root) if main_root else None
         methods = (
             new_method_violations(classpath, path)
             + public_single_caller_violations(root, path)
             + comment_violations(path)
-            + duplicate_helper_violations(path)
+            + duplicate_helper_violations(path, index)
         )
     except ClasspathUnavailable as error:
         if already_warned(event):
@@ -684,9 +700,20 @@ def main():
     if methods:
         reported = "\n".join(f"  {line}" for line in methods)
         sections.append(
-            f"new code in {os.path.basename(path)} (edit-time only; the build does not check "
+            f"new code in {os.path.basename(path)} (ixd wt done also checks "
             f"these, but fix them now):\n{reported}"
         )
+    notes = list(reuse_suggestions([path], indexes={main_root: index})) if index else []
+    if notes:
+        context = "Optional Java reuse candidates (check behavior before replacing):\n" + "\n".join(notes)
+        if sections:
+            sections.append(context)
+        else:
+            print(
+                json.dumps(
+                    {"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}
+                )
+            )
     if sections:
         block("\n\n".join(sections))
     return 0

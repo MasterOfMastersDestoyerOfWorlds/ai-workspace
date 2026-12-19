@@ -20,7 +20,7 @@ def watertight(
     of a ``.dsl`` the ticket changes under cromwell_movie's ``assets/`` or ``dsl/`` is counted by
     ``ixdar-cli mesh-topology`` and must have no boundary or non-manifold edge. An output is exempt
     when its DSL line, or the comment line above, says ``# open: <reason>``. The scene runs in the
-    ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.claude/worktrees/.watertight``.
+    ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.ixd/worktrees/.watertight``.
     A refusal names the file, line, node and counts; the rules are in ``ixd/watertight.py``.
 
     :param worktree_name: worktree path or bare name whose changed DSLs are checked, defaulting to the one holding the current directory

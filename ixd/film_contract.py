@@ -48,7 +48,7 @@ def film_worktrees(branch):
     :param branch: the worktree and branch name, such as ``dsl-70``
     :return: worktree directories
     """
-    candidate = worktree.CODE_ROOT / FILM_REPO / ".claude" / "worktrees" / branch
+    candidate = worktree.worktree_slot(worktree.CODE_ROOT / FILM_REPO, branch)
     return [candidate] if (candidate / ".git").exists() else []
 
 
@@ -251,7 +251,7 @@ def require_film_contract(path, branch):
     :param branch: its branch
     """
     others = [other for other in worktree.ticket_worktrees(branch) if other != path]
-    ixdar = worktree.CODE_ROOT / "Ixdar" / ".claude" / "worktrees" / branch
+    ixdar = worktree.worktree_slot(worktree.CODE_ROOT / "Ixdar", branch)
     if (ixdar / ".git").exists() and ixdar not in others:
         others.append(ixdar)
     root, problems = contract_problems(branch, [path, *others])

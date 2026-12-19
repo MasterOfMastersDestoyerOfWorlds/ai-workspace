@@ -214,6 +214,8 @@
       "Write(../Ixdar/.claude/worktrees/**)",
       "Bash(git worktree*)",
       "Bash(git -* worktree*)",
+      "Bash(cd * && ixd wt *)",
+      "Bash(cd * ; ixd wt *)",
       "Bash(ixd wt *)",
       "Bash(ixd stats*)",
       "Bash(ixd docs*)",
@@ -226,7 +228,9 @@
       "Bash(uv run python -m ixd.cli wt *)",
       "Bash(uv run python -m ixd.cli stats*)",
       "Bash(uv run python -m ixd.cli docs*)",
-      "Bash(uv run python generate_board.py *)"
+      "Bash(uv run python generate_board.py *)",
+      "Bash(cd * && uv run python generate_board.py *)",
+      "Bash(cd * ; uv run python generate_board.py *)"
     ],
     "additionalDirectories": [
       "../Ixdar",

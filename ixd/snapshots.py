@@ -21,10 +21,14 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .paths import WORKTREE_DIRS, worktree_slot
+
 REF_ROOT = "refs/snapshots"
 # Characters of a Bash command kept in a snapshot's message.
 SUMMARY_WIDTH = 100
-WORKTREE_IN_TEXT = re.compile(r"[/\\]\.claude[/\\]worktrees[/\\]([a-z0-9][a-z0-9._-]*)", re.IGNORECASE)
+WORKTREE_IN_TEXT = re.compile(
+    r"(?:^|[/\\])\.(?:claude|ixd)[/\\]worktrees[/\\]([a-z0-9][a-z0-9._-]*)", re.IGNORECASE
+)
 DRIVE_PATH = re.compile(r"^/([a-zA-Z])/")
 
 
@@ -49,21 +53,21 @@ def native_path(text):
 
 
 def worktree_root(path):
-    """The ``<repo>/.claude/worktrees/<name>`` directory holding ``path``, or None.
+    """The ``<repo>/.ixd/worktrees/<name>`` directory holding ``path``, or None.
 
     :param path: any path, existing or not
     :return: the worktree's root when it is a live linked worktree
     """
     parts = Path(native_path(str(path))).absolute().parts
     for index in range(len(parts) - 2):
-        if parts[index] == ".claude" and parts[index + 1] == "worktrees":
+        if Path(*parts[index : index + 2]) in WORKTREE_DIRS:
             root = Path(*parts[: index + 3])
-            return root if (root / ".git").is_file() else None
+            return root.resolve() if (root / ".git").is_file() else None
     return None
 
 
 def worktrees_named_in(command, repo_home):
-    """Every live worktree a shell command names, by path or by its ``.claude/worktrees`` slot.
+    """Every live worktree a shell command names, by path or by its ``.ixd/worktrees`` slot.
 
     :param command: the Bash command text
     :param repo_home: the directory holding every repository
@@ -77,7 +81,7 @@ def worktrees_named_in(command, repo_home):
         if root is None:
             name = match.group(1)
             for repo in sorted(Path(repo_home).iterdir()) if Path(repo_home).is_dir() else []:
-                candidate = repo / ".claude" / "worktrees" / name
+                candidate = worktree_slot(repo, name)
                 if (candidate / ".git").is_file():
                     root = candidate
                     break

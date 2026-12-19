@@ -128,7 +128,7 @@ def worktrees_of(ticket_id, ticket):
     repos = named if len(named) > 1 else [*named, "Ixdar"]
     found = []
     for repo in dict.fromkeys(repos):
-        candidate = worktree.CODE_ROOT / repo / ".claude" / "worktrees" / ticket_id.lower()
+        candidate = worktree.worktree_slot(worktree.CODE_ROOT / repo, ticket_id.lower())
         if (candidate / ".git").exists():
             found.append(candidate)
     return found if len(named) > 1 else found[:1]

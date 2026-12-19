@@ -5,4 +5,5 @@ __pycache__/
 .pytest_cache/
 reports/*
 .claude/worktrees/**
+.ixd/worktrees/**
 tmp/**

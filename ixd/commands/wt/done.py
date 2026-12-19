@@ -34,7 +34,7 @@ def done(
 
     Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
     media the definition of done does not name; new nodes or classes with no reuse check or no
-    caller; duplicate blocks; a production mesh that is not watertight; a film part failing its
+    caller; Java edit violations and duplicate blocks; a production mesh that is not watertight; a film part failing its
     review gates. Then build, check the generated docs and the web bundle, run the ticket's
     verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
     refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
@@ -46,7 +46,7 @@ def done(
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, check reuse and duplicate blocks, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
+        f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
         f"and check it runs the change, mark REVIEW once every worktree of the ticket passed"
     )
     worktree.sync(path, branch, main_branch)
@@ -54,7 +54,7 @@ def done(
     require_no_leftover_diagnostics(path, branch)
     require_no_stray_media(path, branch)
     require_reuse_checks(path, branch)
-    require_no_duplicate_blocks(path)
+    require_java_checks(path)
     review_gates.require_review_gates(path, branch, watertight.require_watertight(path, branch))
     if not (path / "pom.xml").exists():
         return finish_without_maven(path, branch)
@@ -450,26 +450,13 @@ def require_nodes_used(path, branch, ticket_id):
     )
 
 
-def require_no_duplicate_blocks(path):
-    """Refuse when a block the diff adds repeats code the module or the change already has.
-
-    The same DuplicateBlock check the checkstyle edit hook reports after each edit, run over the
-    whole diff, main and test sources. There is no opt-out: call the existing code, or extract
-    one helper both places use.
-
-    :param path: the worktree directory
-    """
-    reports = reuse.duplicate_blocks(path)
-    if not reports:
-        print("== duplicate blocks: none added")
-        return
-    listing = "\n".join(f"  {report}" for report in reports)
-    raise SystemExit(
-        f"the diff adds {len(reports)} block(s) that repeat existing code; nothing marked.\n{listing}\n"
-        f"Call the code it repeats, or extract one helper both places use. A report that is wrong "
-        f"(two blocks that only look alike) is a bug in hooks/method_index.py: say so in the report "
-        f"and file a ticket instead of rewording the code to dodge it."
-    )
+def require_java_checks(path):
+    """Require the incremental Java edit checks before marking a ticket for review."""
+    reports = reuse.java_reports(path)
+    if reports:
+        listing = "\n".join(f"  {report}" for report in reports)
+        raise SystemExit(f"Java checks found {len(reports)} issue(s). Nothing marked.\n{listing}")
+    print("== Java methods, visibility, comments and duplication: passed")
 
 
 def build(path):

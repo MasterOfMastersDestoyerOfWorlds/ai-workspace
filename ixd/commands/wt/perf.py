@@ -18,7 +18,7 @@ def perf(
 
     The same check ``wt done`` runs; this never marks or changes the ticket. Each selector runs once
     in the worktree against master's newest recorded baseline that still holds, or against two
-    fresh master runs in ``.claude/worktrees/.perf-baseline`` when none does. A reading slower than
+    fresh master runs in ``.ixd/worktrees/.perf-baseline`` when none does. A reading slower than
     the baseline by more than its noise is re-measured in pairs with master, which alone decide.
     The table goes to ``tmp/<ticket>-perf.txt`` and ``.json``; a failure, or a regression the user
     did not accept in the definition of done, refuses. The rules are in ``ixd/perf.py``.

@@ -6,7 +6,7 @@ runs once in the worktree and twice on master's current commit, and the times su
 ``target/surefire-reports/TEST-*.xml`` are compared.
 
 The baseline checkout. Master's side never runs in the user's main checkout, whose ``target/`` the
-IDE and the user's own builds own. It runs in ``<repo>/.claude/worktrees/.perf-baseline``, a
+IDE and the user's own builds own. It runs in ``<repo>/.ixd/worktrees/.perf-baseline``, a
 detached-HEAD worktree ixd creates on first use and moves to master's current commit before each
 baseline run. Its name starts with a dot, which no ticket branch can, and it has no branch, so
 ``wt status``, ``wt done`` and ``land`` (which refuse a detached HEAD) and the snapshot hooks
@@ -213,9 +213,9 @@ def baseline_path(path):
     """The baseline checkout of the repository a worktree belongs to.
 
     :param path: any worktree of the repository
-    :return: ``<main checkout>/.claude/worktrees/.perf-baseline``
+    :return: ``<main checkout>/.ixd/worktrees/.perf-baseline``
     """
-    return worktree.main_checkout_of(path) / ".claude" / "worktrees" / BASELINE_SLOT
+    return worktree.worktree_slot(worktree.main_checkout_of(path), BASELINE_SLOT)
 
 
 def prepare_baseline(path, commit, slot=None):

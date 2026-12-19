@@ -212,7 +212,7 @@ def require_models_row(branch):
     :param branch: the ticket's branch
     """
     film = worktree.CODE_ROOT / "cromwell_movie"
-    if not (film / ".claude" / "worktrees" / branch / ".git").exists():
+    if not (worktree.worktree_slot(film, branch) / ".git").exists():
         return
     ticket_id = branch.upper()
     ids = models_row_ids(film)

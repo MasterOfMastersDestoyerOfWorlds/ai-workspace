@@ -1,0 +1,27 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {"type": "command", "command": "uv run --cache-dir tmp/uv-hooks --no-sync python hooks/codex.py", "timeout": 60}
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "^(Bash|apply_patch)$",
+        "hooks": [
+          {"type": "command", "command": "uv run --cache-dir tmp/uv-hooks --no-sync python hooks/codex.py", "timeout": 120}
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {"type": "command", "command": "uv run --cache-dir tmp/uv-hooks --no-sync python hooks/land_events.py --workspace-offsets", "timeout": 15}
+        ]
+      }
+    ]
+  }
+}

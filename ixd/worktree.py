@@ -27,7 +27,7 @@ import tempfile
 from pathlib import Path
 
 from . import machine
-from .paths import repo_home
+from .paths import WORKTREE_DIRS, repo_home, worktree_slot
 
 PARK_MESSAGE = "ixd wt: parked working tree (temporary)"
 # git config keys under branch.<name> recording a stacked worktree's base branch and fork commit.
@@ -111,7 +111,7 @@ def ticket_repos(ticket):
 
 
 def search_roots(name, checkout):
-    """The checkouts whose ``.claude/worktrees`` may hold a bare worktree name, best first.
+    """The checkouts whose ``.ixd/worktrees`` may hold a bare worktree name, best first.
 
     A name that is a ticket's id looks in the repositories that ticket names, so the ticket decides
     where its worktree is; then the repository holding the current directory, then Ixdar.
@@ -138,7 +138,7 @@ def ticket_worktrees(name, exclude=None):
     """
     found = []
     for repo in ticket_repos(ticket_for(name)):
-        candidate = CODE_ROOT / repo / ".claude" / "worktrees" / name
+        candidate = worktree_slot(CODE_ROOT / repo, name)
         if (candidate / ".git").exists() and candidate != exclude:
             found.append(candidate)
     return found
@@ -176,14 +176,14 @@ def shell_directory():
 
 
 def enclosing_worktree_slot(directory):
-    """The ``<repo>/.claude/worktrees/<name>`` directory holding ``directory``, or None.
+    """The ``<repo>/.ixd/worktrees/<name>`` directory holding ``directory``, or None.
 
     :param directory: any path, existing or not
     :return: the slot directory, which may no longer be a worktree
     """
     parts = directory.absolute().parts
     for index in range(len(parts) - 2, 0, -1):
-        if parts[index - 1] == ".claude" and parts[index] == "worktrees" and index + 1 < len(parts):
+        if Path(*parts[index - 1 : index + 1]) in WORKTREE_DIRS:
             return Path(*parts[: index + 2])
     return None
 
@@ -192,7 +192,7 @@ def leftover_directory(name_or_path):
     """The worktree slot the command refers to when git no longer has a worktree there, or None.
 
     That is the state ``land`` or ``git worktree remove`` leaves when an editor keeps writing
-    into the folder: a plain directory (or none at all) under ``.claude/worktrees``, no ``.git``
+    into the folder: a plain directory (or none at all) under ``.ixd/worktrees``, no ``.git``
     entry, and no line in ``git worktree list``.
 
     :param name_or_path: what the user passed, or "" for the current directory
@@ -205,7 +205,7 @@ def leftover_directory(name_or_path):
     else:
         checkout = current_checkout()
         roots = search_roots(name_or_path, checkout)
-        slots = [root / ".claude" / "worktrees" / name_or_path for root in roots]
+        slots = [worktree_slot(root, name_or_path) for root in roots]
         slot = next((candidate for candidate in slots if candidate.is_dir()), None)
     if slot is None or (slot / ".git").exists():
         return None
@@ -219,7 +219,7 @@ def leftover_directory(name_or_path):
 
 
 def locate_worktree(name_or_path):
-    """A bare name like ``craw-27`` resolves to ``<repo>/.claude/worktrees/<name>`` of the first
+    """A bare name like ``craw-27`` resolves to ``<repo>/.ixd/worktrees/<name>`` of the first
     repository the ticket of that name names (its ``repo`` field), then of the repository containing
     the current directory (its main checkout, even when the current directory is inside another
     worktree), then REPO_HOME/Ixdar; a ticket naming several repositories is reached in the later
@@ -247,12 +247,12 @@ def locate_worktree(name_or_path):
             return toplevel
     roots = search_roots(name_or_path, checkout)
     for root in roots:
-        candidate = root / ".claude" / "worktrees" / name_or_path
+        candidate = worktree_slot(root, name_or_path)
         if candidate.is_dir():
             return candidate.resolve()
     raise SystemExit(
         f"no worktree named {name_or_path!r} under "
-        + " or ".join(str(r / ".claude/worktrees") for r in roots)
+        + " or ".join(str(r / folder) for r in roots for folder in WORKTREE_DIRS)
     )
 
 
@@ -356,8 +356,22 @@ def ahead_behind(worktree, branch, main_branch):
     return ahead, behind
 
 
+def handoff_folder(worktree):
+    """Client-independent records scoped to a single linked checkout."""
+    return worktree / "tmp" / "ixd-handoffs"
+
+
+def latest_handoff(worktree):
+    return max(handoff_folder(worktree).glob("*.md"), default=None)
+
+
 def print_resume_note(worktree):
     """The last thing an agent said about this worktree, so a relaunch does not rebuild it by hand."""
+    handoff = latest_handoff(worktree)
+    if handoff:
+        print(f"resume:   explicit handoff ({handoff.name})")
+        print(handoff.read_text(encoding="utf-8"))
+        return
     note = last_agent_note(worktree)
     if not note:
         print("resume:   no finished agent transcript mentions this worktree yet")
@@ -392,8 +406,17 @@ def last_agent_note(worktree, file_limit=200, min_age_seconds=MIN_TRANSCRIPT_AGE
     transcripts.sort(key=lambda path: (is_subagent_transcript(path), path.stat().st_mtime), reverse=True)
     fallback = None
     written_here = False
+    legacy = None
+    if worktree.parent.parts[-2:] == WORKTREE_DIRS[1].parts:
+        candidate = worktree.parents[2] / WORKTREE_DIRS[0] / worktree.name
+        if candidate.resolve() == worktree:
+            legacy = candidate
     for path in transcripts[:file_limit]:
         writes, calls = worktree_activity(path, worktree)
+        if legacy and not writes:
+            prior_writes, prior_calls = worktree_activity(path, legacy)
+            writes += prior_writes
+            calls += prior_calls
         written_here = written_here or bool(writes)
         if now - path.stat().st_mtime < min_age_seconds:
             continue
@@ -430,7 +453,8 @@ def worktree_activity(path, worktree, minimum=MIN_WORKTREE_CALLS):
     count: quoting a path is not working in it. The name must end at a boundary, so ``craw-2`` does
     not match ``craw-22``.
     """
-    if not file_contains(path, str(worktree).encode("utf-8")):
+    encoded = json.dumps(str(worktree), ensure_ascii=False)[1:-1].encode("utf-8")
+    if not file_contains(path, encoded):
         return 0, 0
     inside = re.compile(re.escape(str(worktree)) + r"(?![A-Za-z0-9._-])")
     writes = calls = 0
@@ -630,18 +654,23 @@ def remove_worktree_record(main_checkout, path):
     :param main_checkout: the repository's main checkout
     :param path: the worktree directory
     """
-    stop_scenes(Path(path))
+    from .migration import unlink_alias
+
+    path = Path(path).resolve()
+    stop_scenes(path)
     removal = subprocess.run(
         ["git", "-C", str(main_checkout), "worktree", "remove", "--force", str(path)],
         capture_output=True,
         text=True,
     )
     if removal.returncode == 0:
+        unlink_alias(path)
         return
     git(main_checkout, "worktree", "prune")
     listing = git(main_checkout, "worktree", "list", "--porcelain").splitlines()
-    if f"worktree {path}" in listing:
+    if any(Path(line[9:]) == path for line in listing if line.startswith("worktree ")):
         raise SystemExit(f"git worktree remove failed and git still lists {path}:\n{removal.stderr.strip()}")
+    unlink_alias(path)
     print("== git dropped the worktree but not its folder (an editor is writing into it); cleared at the end")
 
 
@@ -1138,6 +1167,7 @@ def brief_text(worktree, branch, main_branch):
         f"ticket:   {ticket_id}  {ticket_line}",
         "git:      add, commit, merge, branch, checkout, reset and stash are denied; ixd wt is the one door",
         f"  ixd wt status {branch}      branch, distance from {main_branch}, refs, changed files, diagnostics, last agent note",
+        f'  ixd wt handoff {branch} --note "..."   save progress, checks and remaining work before switching clients',
         f"  ixd wt sync {branch}        replay your diff onto the current {main_branch} (run it first, and for newer {main_branch})",
         f"  ixd wt launch-add {branch} --scene <id> [--property k=v]   the .vscode/launch.json entry for the user's F5",
         f"  ixd wt perf {branch}        time the ticket's perf-benchmarks against {main_branch}; refuses a regression",

@@ -16,6 +16,7 @@ The user's own files are never blamed: only files newer than the oldest open wor
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -24,7 +25,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from hook_common import block, command_of, read_event, split_segments, tokenize  # noqa: E402
-from ixd import checkout_guard  # noqa: E402
+from ixd import checkout_guard, paths  # noqa: E402
 
 STATE_FILE = Path.home() / ".cache" / "ai-workspace-hooks" / "main-checkout-leaks.json"
 MIN_SECONDS_BETWEEN_SCANS = 20
@@ -39,6 +40,16 @@ OUTPUT_FLAGS = (
     "--output-file",
 )
 REDIRECTIONS = (">", ">>", "1>", "2>")
+# Subagents edit no file here outside a worktree; ixdar-tickets changes go through generate_board.py.
+SUBAGENT_WRITE_REPOS = ("Ixdar", "cromwell_movie", "ai-workspace", "autofix", "ixdar-tickets", "obsidian")
+# Repos a subagent may not run commands from (ai-workspace and ixdar-tickets host ixd and generate_board).
+SUBAGENT_CWD_REPOS = ("Ixdar", "cromwell_movie", "autofix")
+SUBAGENT_REFUSAL = "Blocked by the ai-workspace main_checkout_guard hook: only the coordinating session changes a main checkout; "
+SUBAGENT_ADVICE = (
+    "Work in the ticket's worktree (`ixd wt status <ticket>` names it) and cd into it before running "
+    "anything; tickets change through generate_board.py. If the change belongs in a main checkout, report it "
+    "to the coordinator instead."
+)
 ADVICE = (
     "Agents work in the ticket's worktree: put a render, screenshot or export under its tmp/ "
     "(and an asset in the part's folder there). A main checkout holds only the user's own work."
@@ -65,8 +76,63 @@ def written_paths(event):
     return found
 
 
+def windows_path(raw, base):
+    """An absolute path for a raw path string, reading Git Bash's /c/... form."""
+    text = str(raw).replace("\\", "/")
+    msys = re.match(r"^/([A-Za-z])/(.*)$", text)
+    path = Path(f"{msys.group(1)}:/{msys.group(2)}") if msys else Path(text)
+    return path if path.is_absolute() else Path(base) / path
+
+
+def main_checkout_of(path, repos):
+    """The repo among ``repos`` whose main checkout holds ``path`` (outside its worktrees), or None."""
+    resolved = path.resolve()
+    for repo in repos:
+        main = paths.repo_path(repo).resolve()
+        if resolved == main or main in resolved.parents:
+            if not any(resolved.is_relative_to(main / folder) for folder in paths.WORKTREE_DIRS):
+                return repo
+    return None
+
+
+def refuse_subagent(event):
+    """PreToolUse: a subagent never writes into, or runs commands from, a main checkout.
+
+    Only the coordinating session changes the main checkouts. A subagent (an event carrying
+    ``agent_id``) is refused an edit of any file in a main checkout, a shell redirection or output
+    flag aimed into one, and any command whose working directory is the main checkout of Ixdar or
+    cromwell_movie, where a relative output path would land.
+    """
+    if not event.get("agent_id"):
+        return
+    cwd = Path(event.get("cwd") or ".")
+    tool_input = event.get("tool_input") or {}
+    for key in ("file_path", "notebook_path"):
+        if isinstance(tool_input.get(key), str):
+            repo = main_checkout_of(windows_path(tool_input[key], cwd), SUBAGENT_WRITE_REPOS)
+            if repo:
+                block(
+                    f"{SUBAGENT_REFUSAL}{tool_input[key]} is in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}"
+                )
+    for segment in split_segments(command_of(event)):
+        tokens = tokenize(segment)
+        if len(tokens) >= 2 and tokens[0] in ("cd", "pushd"):
+            cwd = windows_path(tokens[1], cwd)
+        elif tokens:
+            repo = main_checkout_of(cwd, SUBAGENT_CWD_REPOS)
+            if repo:
+                block(
+                    f"{SUBAGENT_REFUSAL}`{segment.strip()}` runs in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}"
+                )
+        for raw in written_paths({"tool_input": {"command": segment}}):
+            repo = main_checkout_of(windows_path(raw, cwd), SUBAGENT_WRITE_REPOS)
+            if repo:
+                block(f"{SUBAGENT_REFUSAL}{raw} is in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}")
+
+
 def refuse_write(event):
     """PreToolUse: block a write of an artifact into a main checkout."""
+    refuse_subagent(event)
     base = Path(event.get("cwd") or ".")
     for raw in written_paths(event):
         candidate = Path(raw.replace("\\", "/"))
