@@ -44,6 +44,18 @@ artifact into `~/.m2`. Every step is idempotent. `--dry-run` prints the plan, `-
 chooses another location, `--no-shell`, `--no-tools` and `--no-maven` skip steps. Open a new
 terminal afterwards.
 
+## Moving work to another machine
+
+```bash
+ixd wt export /media/disk/ixd-move --dry-run    # what would go, with sizes
+ixd wt export /media/disk/ixd-move              # on the machine you leave
+ixd wt import /media/disk/ixd-move              # on the other, after `ixd setup`
+```
+
+The folder holds what a push leaves out: uncommitted worktrees, unpushed commits, ignored files and
+the data folders `transfer.json` names. The same two commands bring the work back. Work that changed
+on both machines is refused, never overwritten. Nothing here needs the two machines to be connected.
+
 One command fronts everything: `ixd wt` for worktrees, `ixd land` to merge, `ixd setup`, `ixd stats`
 and `ixd docs`. The old `wt`, `land` and `setup` executables are gone.
 
@@ -119,8 +131,10 @@ uv run black ixd hooks
 | [`ixd wt commit`](#ixd-wt-commit) | Make one squashed commit of the whole diff on top of the main branch. |
 | [`ixd wt continue`](#ixd-wt-continue) | After the conflict markers are gone, finish the interrupted sync. |
 | [`ixd wt done`](#ixd-wt-done) | Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass. |
+| [`ixd wt export`](#ixd-wt-export) | Pack the working state of every repository into a folder that ``ixd wt import`` unpacks elsewhere. |
 | [`ixd wt gates`](#ixd-wt-gates) | Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it. |
 | [`ixd wt handoff`](#ixd-wt-handoff) | Save a dated handoff for wt status, or print the latest one. |
+| [`ixd wt import`](#ixd-wt-import) | Recreate an ``ixd wt export`` folder's worktrees, changes and files on this machine. |
 | [`ixd wt launch-add`](#ixd-wt-launch-add) | Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments. |
 | [`ixd wt launch-check`](#ixd-wt-launch-check) | Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change. |
 | [`ixd wt launch-list`](#ixd-wt-launch-list) | Print the launch entry names this worktree offers, with their scene arguments. |
@@ -492,6 +506,32 @@ the gate is evidence under tmp/; autofix runs its rule fixtures and its own test
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--fresh-baseline` | off | run master's side of the benchmarks again, ignoring the recorded baselines |
 
+### ixd wt export
+
+Pack the working state of every repository into a folder that ``ixd wt import`` unpacks elsewhere.
+
+```
+ixd wt export FOLDER [--ticket TICKET] [--repo REPO] [--tmp TMP] [--skip SKIP] [--full] [--dry-run] [--exclude EXCLUDE]
+```
+
+Carries what a push does not: each worktree and main checkout with its uncommitted and new files,
+unpushed commits, local branches, archive tags, the git-ignored files (meshes, renders, ``tmp/``)
+and the outside folders ``transfer.json`` names. No file, index or branch here is changed;
+``skipped.txt`` lists every ignored path left behind, such as build output. Exporting to the same
+folder again copies only new content. Stop agents first: later work is not in it. Snapshots and
+Claude transcripts are not carried. Exits 1 when a checkout could not go, such as mid-sync.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| FOLDER | required | the folder to write, outside the repositories; an external disk or a synced folder works |
+| `--ticket` | — | carry only this worktree, in every repository that has it, repeatable |
+| `--repo` | — | carry only this repository, repeatable |
+| `--tmp` `all` \| `evidence` \| `none` | `all` | files under tmp/ to carry: all, evidence (notes, logs and pictures, no meshes or videos) or none |
+| `--skip` | — | leave this behind too, a name at any depth or a path below the checkout such as tmp/armor_review, repeatable |
+| `--full` | off | put the whole history in the bundles, for a machine that cannot clone from the remotes |
+| `--dry-run` | off | print what each checkout would carry and write nothing |
+| `--exclude` | — | leave this worktree and its branch here, such as one whose agent is still running, repeatable |
+
 ### ixd wt gates
 
 Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it.
@@ -527,6 +567,31 @@ on this machine and disappear with the checkout. Keep permanent decisions in the
 | --- | --- | --- |
 | WORKTREE_NAME | required | worktree path or bare ticket name |
 | `--note` | — | progress, checks, evidence and remaining work, omitted to read |
+
+### ixd wt import
+
+Recreate an ``ixd wt export`` folder's worktrees, changes and files on this machine.
+
+```
+ixd wt import FOLDER [--ticket TICKET] [--overwrite] [--no-seed] [--dry-run]
+```
+
+A missing repository is cloned and a missing worktree is made, on the same commit with the same
+uncommitted changes, checked by tree id. A checkout that is here already takes the export's state
+when it is unchanged since a transfer, or clean and behind; a snapshot is kept first. One that
+changed on both machines is refused and left as it is, the rest still go in, and the exit code is
+1. A worktree landed or archived here is not brought back.
+
+Of two versions of an ignored file the newer stays, and a replaced one is moved to
+``.ixd-replaced`` beside the repositories. Ignored files deleted on the other machine stay here.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| FOLDER | required | the export folder |
+| `--ticket` | — | bring only this worktree, also one that was landed or archived here, repeatable |
+| `--overwrite` | off | take the export's version of a checkout that changed on both machines, after a snapshot of this one |
+| `--no-seed` | off | skip creating the virtualenv of each new worktree |
+| `--dry-run` | off | print what would happen to each checkout and change nothing |
 
 ### ixd wt launch-add
 

@@ -27,9 +27,9 @@ positional arguments:
     ssh       setup
     stats     Print wall time by activity, thinking pauses, slow calls, errors
               and repeated command shapes.
-    wt        abort, archive, clusters, commit, continue, done, gates,
-              handoff, launch-add, launch-check, launch-list, migrate, new,
-              perf, reset, restore, snapshots, stage-checkpoint, stage-
+    wt        abort, archive, clusters, commit, continue, done, export, gates,
+              handoff, import, launch-add, launch-check, launch-list, migrate,
+              new, perf, reset, restore, snapshots, stage-checkpoint, stage-
               cluster, stage-like, stage-moves, status, sync, watertight,
               watertight-sweep
 
@@ -333,10 +333,10 @@ options:
 ```
 usage: ixd wt [-h] subcommand ...
 
-wt: abort, archive, clusters, commit, continue, done, gates, handoff, launch-
-add, launch-check, launch-list, migrate, new, perf, reset, restore, snapshots,
-stage-checkpoint, stage-cluster, stage-like, stage-moves, status, sync,
-watertight, watertight-sweep
+wt: abort, archive, clusters, commit, continue, done, export, gates, handoff,
+import, launch-add, launch-check, launch-list, migrate, new, perf, reset,
+restore, snapshots, stage-checkpoint, stage-cluster, stage-like, stage-moves,
+status, sync, watertight, watertight-sweep
 
 positional arguments:
   subcommand
@@ -352,10 +352,14 @@ positional arguments:
                       interrupted sync.
     done              Run every gate on a worktree's change and mark its
                       ticket REVIEW once all of them pass.
+    export            Pack the working state of every repository into a folder
+                      that ``ixd wt import`` unpacks elsewhere.
     gates             Run the deterministic review gates of ``wt done`` on a
                       worktree, without syncing, building or marking it.
     handoff           Save a dated handoff for wt status, or print the latest
                       one.
+    import            Recreate an ``ixd wt export`` folder's worktrees,
+                      changes and files on this machine.
     launch-add        Add one entry to the Ixdar worktree's
                       .vscode/launch.json, keeping the file's comments.
     launch-check      Run the ticket's launch entry once with the changed-
@@ -522,6 +526,43 @@ options:
   --fresh-baseline  run master's side of the benchmarks again, ignoring the
                     recorded baselines
 ```
+### ixd wt export
+```
+usage: ixd wt export [-h] [--ticket TICKET] [--repo REPO]
+                     [--tmp {all,evidence,none}] [--skip SKIP] [--full]
+                     [--dry-run] [--exclude EXCLUDE]
+                     folder
+
+Pack the working state of every repository into a folder that ``ixd wt import`` unpacks elsewhere.
+
+Carries what a push does not: each worktree and main checkout with its uncommitted and new files,
+unpushed commits, local branches, archive tags, the git-ignored files (meshes, renders, ``tmp/``)
+and the outside folders ``transfer.json`` names. No file, index or branch here is changed;
+``skipped.txt`` lists every ignored path left behind, such as build output. Exporting to the same
+folder again copies only new content. Stop agents first: later work is not in it. Snapshots and
+Claude transcripts are not carried. Exits 1 when a checkout could not go, such as mid-sync.
+
+positional arguments:
+  folder                the folder to write, outside the repositories; an
+                        external disk or a synced folder works
+
+options:
+  -h, --help            show this help message and exit
+  --ticket TICKET       carry only this worktree, in every repository that has
+                        it, repeatable
+  --repo REPO           carry only this repository, repeatable
+  --tmp {all,evidence,none}
+                        files under tmp/ to carry: all, evidence (notes, logs
+                        and pictures, no meshes or videos) or none
+  --skip SKIP           leave this behind too, a name at any depth or a path
+                        below the checkout such as tmp/armor_review,
+                        repeatable
+  --full                put the whole history in the bundles, for a machine
+                        that cannot clone from the remotes
+  --dry-run             print what each checkout would carry and write nothing
+  --exclude EXCLUDE     leave this worktree and its branch here, such as one
+                        whose agent is still running, repeatable
+```
 ### ixd wt gates
 ```
 usage: ixd wt gates [-h] [--skip-build] [worktree_name]
@@ -560,6 +601,35 @@ options:
   -h, --help     show this help message and exit
   --note NOTE    progress, checks, evidence and remaining work, omitted to
                  read
+```
+### ixd wt import
+```
+usage: ixd wt import [-h] [--ticket TICKET] [--overwrite] [--no-seed]
+                     [--dry-run]
+                     folder
+
+Recreate an ``ixd wt export`` folder's worktrees, changes and files on this machine.
+
+A missing repository is cloned and a missing worktree is made, on the same commit with the same
+uncommitted changes, checked by tree id. A checkout that is here already takes the export's state
+when it is unchanged since a transfer, or clean and behind; a snapshot is kept first. One that
+changed on both machines is refused and left as it is, the rest still go in, and the exit code is
+1. A worktree landed or archived here is not brought back.
+
+Of two versions of an ignored file the newer stays, and a replaced one is moved to
+``.ixd-replaced`` beside the repositories. Ignored files deleted on the other machine stay here.
+
+positional arguments:
+  folder           the export folder
+
+options:
+  -h, --help       show this help message and exit
+  --ticket TICKET  bring only this worktree, also one that was landed or
+                   archived here, repeatable
+  --overwrite      take the export's version of a checkout that changed on
+                   both machines, after a snapshot of this one
+  --no-seed        skip creating the virtualenv of each new worktree
+  --dry-run        print what would happen to each checkout and change nothing
 ```
 ### ixd wt launch-add
 ```

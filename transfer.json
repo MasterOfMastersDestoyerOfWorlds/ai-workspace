@@ -1,0 +1,40 @@
+{
+    "skip": [
+        ".venv",
+        "node_modules",
+        "__pycache__",
+        "target",
+        "target-ide",
+        "*.egg-info",
+        "*.pyc",
+        "*.class",
+        "*.blend1",
+        "hs_err_*.log",
+        "*.hprof",
+        ".project",
+        ".classpath",
+        ".factorypath",
+        ".settings",
+        ".profiler",
+        ".claude/worktrees",
+        ".ixd/worktrees",
+        ".claude/settings.local.json",
+        ".vscode/settings.json",
+        "tmp/scene-host.json",
+        "tmp/automation"
+    ],
+    "repositories": {
+        "Ixdar": ["bin"],
+        "cromwell_movie": ["render/prologue", "render/stills"]
+    },
+    "folders": {
+        "crawfish": "${IXDAR_DATA_ROOT}/crawfish",
+        "data-assets": "${IXDAR_DATA_ROOT}/assets",
+        "ixdar-exports": "${IXDAR_DATA_ROOT}/ixdar-exports",
+        "ixdar-assets": "${IXDAR_ASSET_REPO_ROOT}"
+    },
+    "defaults": {
+        "IXDAR_DATA_ROOT": "~",
+        "IXDAR_ASSET_REPO_ROOT": "${REPO_HOME}/IxdarAssets"
+    }
+}
