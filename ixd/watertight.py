@@ -43,6 +43,20 @@ on the output's own line (after the statement) or on a comment line directly abo
 reason, and the sweep lists them all. An output marked open with a reason is still counted, but
 when the count fails (a terrain of a hundred thousand grass shells outlasts the scene's
 main-thread limit) it stays exempt, marked "not counted", instead of refusing.
+
+Winding (TOOL-99). The user's rule: the DSL must not be able to produce output we do not want. So
+every output, a production one or one of Ixdar's bundled DSLs a ticket changes, must have no
+closed shell turned inside out (negative signed volume with most faces inward by ray parity, so a
+cavity is not one), no face folded through its own shell (a closed shell's face whose ray parity
+over that shell alone disagrees with its volume's sign, as where a press pushes the skin through
+itself; other shells overlapping it do not count) and no edge two faces wind the same way along.
+The same ``mesh-topology`` answer says so (``inward_shell_count``, ``folded_face_count``,
+``unoriented_edge_count``), so a sound output costs nothing. A faulty one is rebuilt by
+``ixdar-cli mesh-dsl-winding``, which names each node whose output has more of any of them than
+its inputs; the refusal names the first. A transform the
+change adds whose scale may mirror is rerun undone by the same route, and refused when undoing it
+turns shells inward: a mirror may not hide a node's winding. Nothing exempts a winding fault, not
+``# open`` and not the ticket's ``not-watertight`` waiver: the fix is in the node.
 """
 
 import hashlib
@@ -94,12 +108,16 @@ class Output:
     :param line: the 1-based line of the statement the output is read from
     :param kind: ``out_``, ``export``, ``final`` or ``last``
     :param marker: None when the DSL does not mark it open, ``""`` when it marks it open with no reason, else the reason
+    :param production: False for a DSL whose winding is checked but whose closure is not (Ixdar's bundled DSLs)
+    :param mirror_lines: ``file:line`` of the mirroring transforms the change adds, spelled from this file's folder
     """
 
     node: str
     line: int
     kind: str
     marker: str | None = None
+    production: bool = True
+    mirror_lines: tuple = ()
 
 
 @dataclass
@@ -123,14 +141,21 @@ class Finding:
     faces: int = 0
     detail: str = ""
     report: dict = field(default_factory=dict)
+    winding: dict = field(default_factory=dict)
 
     @property
     def refused(self):
-        return self.status in ("open", "unreasoned", "failed")
+        return self.status in ("open", "unreasoned", "failed") or bool(winding_faults(self))
 
     def describe(self):
-        """One line naming the file, the node and the counts."""
+        """The watertight line, then a line per winding fault, naming the file, the node and the counts."""
+        return "\n".join([self.describe_closure(), *winding_faults(self)])
+
+    def describe_closure(self):
+        """One line naming the file, the node and the edge counts."""
         where = f"{self.file}:{self.output.line} node {self.output.node}"
+        if self.status == "unjudged":
+            return f"built    {where}: not production, closure not judged ({self.vertices} vertices, {self.faces} faces)"
         counts = f"{self.boundary_edges} boundary edge(s), {self.non_manifold_edges} non-manifold edge(s)"
         if self.status == "closed":
             return f"closed   {where}: watertight ({self.vertices} vertices, {self.faces} faces)"
@@ -429,10 +454,11 @@ def prepare_slot():
 class Scene:
     """One headless ``mesh-viewer`` scene in an Ixdar checkout, started and stopped around the checks."""
 
-    def __init__(self, checkout, owned, heap_gib=None):
+    def __init__(self, checkout, owned, heap_gib=None, timeout=OUTPUT_TIMEOUT_SECONDS):
         self.checkout = checkout
         self.owned = owned
         self.heap_gib = heap_gib
+        self.timeout = timeout
         self.built = 0
 
     def alive(self):
@@ -497,10 +523,10 @@ class Scene:
         finding = Finding(file, output, "failed")
         arguments = ["mesh-dsl", "--name", str(file), "--node", output.node]
         try:
-            loaded, text = cli(self.checkout, *arguments)
+            loaded, text = cli(self.checkout, *arguments, timeout=self.timeout)
         except subprocess.TimeoutExpired:
             cli(self.checkout, "shutdown", timeout=180)
-            finding.detail = f"timed out after {OUTPUT_TIMEOUT_SECONDS}s building it; the scene was stopped"
+            finding.detail = f"timed out after {self.timeout}s building it; the scene was stopped"
             raise SceneLost(finding)
         if not loaded.get("ok"):
             self.died(finding)
@@ -532,7 +558,53 @@ class Scene:
             return finding
         finding.boundary_edges, finding.non_manifold_edges = counts
         finding.report = report
-        return judge(finding)
+        judge(finding)
+        if not output.production:
+            finding.status = "unjudged"
+        return self.wind(finding)
+
+    def wind(self, finding):
+        """Name the nodes behind an output's inward or inconsistent winding, and what a mirror hides.
+
+        The topology report already says whether the output has an inside-out shell or an
+        unoriented edge, so a clean output with no mirror in the change costs nothing more. Else
+        ``mesh-dsl-winding`` rebuilds the output keeping every intermediate and names each node
+        whose output winds more shells inward than its inputs, and reruns each added mirror undone.
+
+        :param finding: a Finding with its topology report
+        :return: the same Finding, its ``winding`` filled when the audit ran
+        """
+        report, output = finding.report, finding.output
+        if "inward_shell_count" not in report:
+            finding.winding = {
+                "unchecked": "the scene's Ixdar build reports no inward_shell_count (before TOOL-99)"
+            }
+            return finding
+        if not (
+            report["inward_shell_count"]
+            or report.get("unoriented_edge_count")
+            or report.get("folded_face_count")
+            or output.mirror_lines
+        ):
+            return finding
+        arguments = ["mesh-dsl-winding", "--name", str(finding.file), "--node", output.node]
+        for line in output.mirror_lines:
+            arguments += ["--mirror-lines", line]
+        started = time.time()
+        try:
+            answer, text = cli(self.checkout, *arguments, timeout=self.timeout)
+        except subprocess.TimeoutExpired:
+            cli(self.checkout, "shutdown", timeout=180)
+            finding.winding = {"error": f"mesh-dsl-winding took over {self.timeout}s"}
+            raise SceneLost(finding)
+        if not answer.get("ok"):
+            self.died(finding)
+            answer = {"error": (answer.get("error") or text.strip()[-600:] or "no answer").strip()}
+        answer.setdefault("inward_shells", report["inward_shell_count"])
+        answer.setdefault("unoriented_edges", report.get("unoriented_edge_count", 0))
+        answer["seconds"] = round(time.time() - started, 1)
+        finding.winding = answer
+        return finding
 
 
 TOPOLOGY_CALL = (
@@ -593,6 +665,99 @@ def topology_counts(report):
     if boundary is None or non_manifold is None:
         return None
     return int(boundary), int(non_manifold)
+
+
+CALL_PREFIX = re.compile(r"^(?:in [^,]+, )+")
+SHELLS_SHOWN = 4
+
+
+def winding_origins(winding):
+    """The audit's origin nodes, one entry per statement however many calls ran it, first first.
+
+    :param winding: the ``mesh-dsl-winding`` answer
+    :return: (statement as ``id = type (line N of file)``, calls, the first call's full location) in evaluation order
+    """
+    grouped = {}
+    for origin in winding.get("origins", []):
+        location = origin.get("location", origin.get("path", "?"))
+        statement = CALL_PREFIX.sub("", location)
+        if statement in grouped:
+            grouped[statement][1] += 1
+        else:
+            grouped[statement] = [statement, 1, location]
+    return [tuple(entry) for entry in grouped.values()]
+
+
+def shell_fault(shell):
+    """What is wrong with one shell of a ``mesh-topology`` report, or "" when nothing is.
+
+    :param shell: one entry of the report's ``shells``
+    :return: "wound inward", "normals against its winding", "N faces folded through itself" or ""
+    """
+    if shell.get("wound_inward"):
+        return "wound inward"
+    if shell.get("shaded_inward"):
+        return "normals against its winding"
+    if shell.get("folded_faces"):
+        return f"{shell['folded_faces']} faces folded through itself"
+    return ""
+
+
+def winding_faults(finding):
+    """The refusal lines of an output wound inward or inconsistently, or hiding that behind a mirror.
+
+    No ``# open`` marker or ticket waiver exempts these: a node that winds faces inward is a bug in
+    that node, and the DSL may not undo it (the user's rule: the DSL must not be able to produce
+    output we do not want).
+
+    :param finding: a Finding whose ``winding`` the audit filled, or empty
+    :return: the lines, empty when the winding is sound or was not checked
+    """
+    winding, report = finding.winding, finding.report
+    if not winding or "unchecked" in winding:
+        return []
+    where = f"{finding.file}:{finding.output.line} node {finding.output.node}"
+    inward = int(report.get("inward_shell_count") or 0)
+    unoriented = int(report.get("unoriented_edge_count") or 0)
+    folded = int(report.get("folded_face_count") or 0)
+    lines = []
+    if inward or unoriented or folded:
+        shells = [
+            f"shell {index} ({shell_fault(shell)}, "
+            f"{shell.get('faces')} faces, signed volume {shell.get('signed_volume', 0):.3g}, "
+            f"from ({shell.get('min_x', 0):.3g}, {shell.get('min_y', 0):.3g}, {shell.get('min_z', 0):.3g}) "
+            f"size ({shell.get('extent_x', 0):.3g}, {shell.get('extent_y', 0):.3g}, {shell.get('extent_z', 0):.3g}))"
+            for index, shell in enumerate(report.get("shells", []))
+            if shell_fault(shell)
+        ]
+        shown = "; ".join(shells[:SHELLS_SHOWN]) + (
+            f"; +{len(shells) - SHELLS_SHOWN} more" if len(shells) > SHELLS_SHOWN else ""
+        )
+        origins = winding_origins(winding)
+        if origins:
+            statement, calls, location = origins[0]
+            blame = f"the first node where the winding turned: {statement}" + (
+                f", {calls} calls, the first {location}" if calls > 1 else ""
+            )
+            blame += "".join(f"; then {other} ({count} call(s))" for other, count, _ in origins[1:])
+        else:
+            blame = "no node was named: " + (winding.get("error") or "the audit found no node that added it")
+        lines.append(
+            f"REFUSED  {where}: {inward} shell(s) wound inward, {folded} face(s) folded through their own "
+            f"shell"
+            + (f" [{shown}]" if shown else "")
+            + f", {unoriented} edge(s) wound inconsistently; {blame}. Fix that node: no node may emit "
+            f"inward, folded or inconsistent faces. Never undo it in the DSL (a mirror or negative scale)"
+        )
+    for mirror in winding.get("mirrors", []):
+        hidden = int(mirror.get("inward_shells_unmirrored", 0)) - inward
+        if hidden > 0:
+            lines.append(
+                f"REFUSED  {where}: the mirror {mirror.get('location')} (scale {mirror.get('scale')}) only turns "
+                f"{hidden} inward shell(s) outward; remove it and fix the node that winds them "
+                f"(`ixdar-cli mesh-dsl-winding` names it), never the DSL"
+            )
+    return lines
 
 
 def reasoned(marker):
@@ -732,7 +897,7 @@ def out_of_memory(finding, cause):
     return finding
 
 
-def count_all(work, checkout, owned):
+def count_all(work, checkout, owned, timeout=OUTPUT_TIMEOUT_SECONDS):
     """Count each output in a scene, starting a fresh scene when one dies or has built a lot.
 
     One scene builds output after output, and the heap an earlier file's graph left behind can
@@ -745,6 +910,7 @@ def count_all(work, checkout, owned):
     :param work: (file, Output) pairs in order
     :param checkout: the Ixdar checkout the scenes run in
     :param owned: whether it is the ixd-owned slot
+    :param timeout: seconds one output may take to build
     :return: the Findings in order
     """
     findings = []
@@ -760,7 +926,7 @@ def count_all(work, checkout, owned):
             started = time.time()
             for attempt in (1, 2):
                 if scene is None:
-                    scene = Scene(checkout, owned, heap_gib=SCENE_HEAP_GIB).__enter__()
+                    scene = Scene(checkout, owned, heap_gib=SCENE_HEAP_GIB, timeout=timeout).__enter__()
                 try:
                     finding = scene.count(file, output)
                     break
@@ -783,11 +949,98 @@ def count_all(work, checkout, owned):
     return findings
 
 
-def check_files(files, scene_host):
+TRANSFORM_START = re.compile(r"^\s*[A-Za-z_]\w*\s*=\s*(?:[\w]+\.)*transform_geometry\s*\(")
+SCALE_ARGUMENT = re.compile(r"\bscale\s*=\s*(<[^>]*>|[^,)]+)")
+
+
+def mirror_candidates(file, added):
+    """The ``transform_geometry`` statements among a file's added lines whose scale may mirror.
+
+    A literal scale with no minus sign cannot mirror and is passed over; any other scale (a minus
+    sign, a parameter, a node's vector) is a candidate, and ``mesh-dsl-winding`` decides from the
+    value the run resolved.
+
+    :param file: the DSL file
+    :param added: its added 1-based line numbers, or None when the whole file is new
+    :return: the 1-based start lines of the candidate statements
+    """
+    lines = file.read_text(encoding="utf-8", errors="replace").splitlines()
+    found = []
+    for index, line in enumerate(lines):
+        code, _ = split_comment(line)
+        if not TRANSFORM_START.match(code) or (added is not None and index + 1 not in added):
+            continue
+        text, depth, scan = "", 0, index
+        while scan < len(lines):
+            part, _ = split_comment(lines[scan])
+            text += part
+            depth += part.count("(") - part.count(")")
+            scan += 1
+            if depth <= 0:
+                break
+        scale = SCALE_ARGUMENT.search(text)
+        if scale and (not scale.group(1).startswith("<") or "-" in scale.group(1)):
+            found.append(index + 1)
+    return found
+
+
+def added_lines(root, file):
+    """The lines a worktree's uncommitted change adds to a file.
+
+    :param root: the worktree
+    :param file: a file inside it
+    :return: 1-based line numbers, or None when the file is untracked (all of it is new)
+    """
+    tracked = subprocess.run(
+        ["git", "-C", str(root), "ls-files", "--error-unmatch", str(file)], capture_output=True, text=True
+    )
+    if tracked.returncode != 0:
+        return None
+    diff = subprocess.run(
+        ["git", "-C", str(root), "diff", "-U0", "HEAD", "--", str(file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+    ).stdout
+    added = set()
+    for hunk in re.finditer(r"^@@ -\S+ \+(\d+)(?:,(\d+))? @@", diff, re.MULTILINE):
+        start, count = int(hunk.group(1)), int(hunk.group(2) or 1)
+        added.update(range(start, start + count))
+    return added
+
+
+def change_mirrors(roots_and_files):
+    """Every possibly mirroring transform a change adds, by file.
+
+    :param roots_and_files: (worktree, DSL file) pairs of the change
+    :return: {file: [start line, ...]} for the files that add one
+    """
+    found = {}
+    for root, file in roots_and_files:
+        lines = mirror_candidates(file, added_lines(root, file))
+        if lines:
+            found[file] = lines
+    return found
+
+
+def spelled_from(file, root_file):
+    """A file as the DSL runtime names an included file: from the root DSL's folder, forward slashes."""
+    try:
+        return file.relative_to(root_file.parent).as_posix()
+    except ValueError:
+        return file.as_posix()
+
+
+def check_files(files, scene_host, mirrors=None, unjudged=(), timeout=OUTPUT_TIMEOUT_SECONDS):
     """Count every output of the given DSL files and return the findings.
 
     :param files: absolute ``.dsl`` paths
     :param scene_host: (checkout, owned) from ``scene_checkout``
+    :param mirrors: {file: [line, ...]} of possibly mirroring transforms the change adds, which every
+        output is audited against (``change_mirrors``)
+    :param unjudged: files whose winding is checked but whose closure is not (not production)
+    :param timeout: seconds one output may take to build
     :return: the Findings in file and output order
     """
     findings = []
@@ -800,6 +1053,12 @@ def check_files(files, scene_host):
         if not outputs:
             print(f"== watertight: {file}: no output statement (groups only), nothing to count")
         for output in outputs:
+            output.production = file not in unjudged
+            output.mirror_lines = tuple(
+                f"{spelled_from(changed, file)}:{line}"
+                for changed, lines in (mirrors or {}).items()
+                for line in lines
+            )
             built = built_sibling(file, output)
             if built is None:
                 work.append((file, output))
@@ -817,7 +1076,7 @@ def check_files(files, scene_host):
         if owned:
             prepare_slot()
         with KeptExports(dict.fromkeys(file for file, _ in work)):
-            return count_all(work, checkout, owned)
+            return count_all(work, checkout, owned, timeout)
 
 
 def changed_production_files(path, branch):
@@ -827,33 +1086,12 @@ def changed_production_files(path, branch):
     :param branch: its branch, naming the ticket's other worktrees
     :return: absolute paths of existing ``.dsl`` files, sorted
     """
-    roots = [path] + [other for other in worktree.ticket_worktrees(branch) if other != path]
-    found = []
-    for root in roots:
-        if worktree.main_checkout_of(root).name != PRODUCTION_REPO:
-            continue
-        result = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        entries = result.stdout.split("\0")
-        skip_next = False
-        for entry in entries:
-            if skip_next:
-                skip_next = False
-                continue
-            if len(entry) < 4:
-                continue
-            status, name = entry[:2], entry[3:]
-            if "R" in status or "C" in status:
-                skip_next = True
-            if "D" in status.replace(" ", ""):
-                continue
-            if is_production(name.replace("\\", "/")) and (root / name).is_file():
-                found.append((root / name).resolve())
-    return sorted(set(found))
+    return sorted(
+        file
+        for root, file in changed_dsl_files(path, branch)
+        if worktree.main_checkout_of(root).name == PRODUCTION_REPO
+        and is_production(file.relative_to(root.resolve()).as_posix())
+    )
 
 
 def summary(findings):
@@ -873,6 +1111,14 @@ def summary(findings):
         lines.append(
             f"   exemption: {finding.file}:{finding.output.line} node {finding.output.node}: {finding.detail}"
         )
+    wound = sum(1 for finding in findings if winding_faults(finding))
+    unchecked = sum(1 for finding in findings if "unchecked" in finding.winding)
+    audited = [finding.winding["seconds"] for finding in findings if "seconds" in finding.winding]
+    lines.append(
+        f"== winding: {wound} output(s) wound inward, folded or hiding it behind a mirror"
+        + (f", {len(audited)} audited in {sum(audited):.1f}s" if audited else "")
+        + (f"; {unchecked} not checked (the scene's Ixdar predates TOOL-99)" if unchecked else "")
+    )
     return "\n".join(lines), refused
 
 
@@ -883,34 +1129,82 @@ def require_watertight(path, branch):
     :param branch: its branch
     :return: the Findings, each carrying the ``mesh-topology`` report the acceptance sheet reads
     """
+    changed = changed_dsl_files(path, branch)
     files = changed_production_files(path, branch)
-    if not files:
+    bundled = [file for _, file in changed if is_bundled(file)]
+    if not files and not bundled:
         print(
-            f"== watertight: no .dsl under {PRODUCTION_REPO}/{'|'.join(PRODUCTION_ROOTS)} in the change, nothing to count"
+            f"== watertight: no .dsl under {PRODUCTION_REPO}/{'|'.join(PRODUCTION_ROOTS)} or Ixdar's "
+            f"{BUNDLED_ROOT} in the change, nothing to count"
         )
         return []
     waiver = ((worktree.ticket_for(branch) or {}).get("not-watertight") or "").strip()
     if waiver:
         print(
-            f"== watertight: SKIPPED for {len(files)} production DSL(s): the user marked this ticket "
-            f"not watertight: {waiver}"
+            f"== watertight: closure not judged for {len(files)} production DSL(s): the user marked this "
+            f"ticket not watertight: {waiver}. Their winding is still checked: nothing waives that"
         )
-        return []
     print(
-        f"== watertight: {len(files)} production DSL(s) in the change; counting each output with mesh-topology"
+        f"== watertight: {len(files)} production and {len(bundled)} bundled DSL(s) in the change; counting "
+        f"each output with mesh-topology, closure for production, winding for all"
     )
-    findings = check_files(files, scene_checkout(path, branch))
+    mirrors = change_mirrors(changed)
+    for file, lines in mirrors.items():
+        print(f"== winding: {file} adds a transform that may mirror on line(s) {', '.join(map(str, lines))}")
+    unjudged = set(bundled) | (set(files) if waiver else set())
+    findings = check_files(files + bundled, scene_checkout(path, branch), mirrors, unjudged)
     text, refused = summary(findings)
     print(text)
     if refused:
         listing = "\n".join(f"  {finding.describe()}" for finding in refused)
         raise SystemExit(
-            f"{len(refused)} production output(s) are not watertight; nothing marked.\n{listing}\n"
+            f"{len(refused)} output(s) are not watertight or not wound outward; nothing marked.\n{listing}\n"
             f"A film asset is a closed solid. Close the holes (`ixdar-cli mesh-holes` lists them), or, "
             f"for an output that is a sheet by design (cloth, a hair card, a flag), mark its line "
-            f"`# open: <reason>` in the DSL."
+            f"`# open: <reason>` in the DSL. A shell wound inward or a face folded through its shell is "
+            f"never exempt: fix the node named, not the DSL."
         )
     return findings
+
+
+BUNDLED_ROOT = "ixdar-app/src/main/resources/dsl"
+
+
+def is_bundled(file):
+    """Whether a file is one of Ixdar's bundled DSLs, in a checkout or worktree of Ixdar."""
+    return file.suffix == ".dsl" and BUNDLED_ROOT in file.as_posix()
+
+
+def changed_dsl_files(path, branch):
+    """Every ``.dsl`` a ticket's change adds or edits, in each of its worktrees, with the worktree.
+
+    :param path: the worktree ``wt done`` runs in
+    :param branch: its branch, naming the ticket's other worktrees
+    :return: (worktree, absolute file) pairs, sorted
+    """
+    roots = [path] + [other for other in worktree.ticket_worktrees(branch) if other != path]
+    found = set()
+    for root in roots:
+        result = subprocess.run(
+            ["git", "-C", str(root), "status", "--porcelain", "-z", "--untracked-files=all"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+        skip_next = False
+        for entry in result.stdout.split("\0"):
+            if skip_next:
+                skip_next = False
+                continue
+            if len(entry) < 4:
+                continue
+            status, name = entry[:2], entry[3:]
+            skip_next = "R" in status or "C" in status
+            if "D" in status.replace(" ", "") or not name.endswith(".dsl") or name.startswith("tmp/"):
+                continue
+            if (root / name).is_file():
+                found.add((root, (root / name).resolve()))
+    return sorted(found)
 
 
 def sweep_report(roots, files, findings):
@@ -936,7 +1230,7 @@ def sweep_report(roots, files, findings):
         "# Watertight sweep",
         "",
         f"Roots: {', '.join(f'`{root}`' for root in roots)}",
-        f"{len(files)} production DSL(s), {len(findings)} output(s): "
+        f"{len(files)} DSL(s) (production, and bundled ones whose closure is not judged), {len(findings)} output(s): "
         + ", ".join(f"{len(group)} {status}" for status, group in sorted(by_status.items())),
         "",
         "## Open outputs, no marker (to ticket)",
@@ -960,7 +1254,58 @@ def sweep_report(roots, files, findings):
             else ["none"]
         )
     lines += ["", "## Closed", "", f"{len(by_status.get('closed', []))} output(s) are watertight.", ""]
-    return "\n".join(lines)
+    return "\n".join(lines + winding_report(findings))
+
+
+def winding_report(findings):
+    """The sweep report's winding sections: each output wound inward, and the nodes to ticket.
+
+    :param findings: the Findings of the run
+    :return: Markdown lines
+    """
+    wound = [finding for finding in findings if winding_faults(finding)]
+    lines = ["## Wound inward or inconsistently (to ticket)", ""]
+    if wound:
+        lines += [
+            "| file | line | output | inward shells | folded faces | inconsistent edges | first node where the winding turned |",
+            "| --- | --- | --- | --- | --- | --- | --- |",
+        ]
+        for finding in wound:
+            origins = winding_origins(finding.winding)
+            first = (
+                f"`{origins[0][0]}`" + (f" ({origins[0][1]} calls)" if origins[0][1] > 1 else "")
+                if origins
+                else finding.winding.get("error", "none named")
+            )
+            lines.append(
+                f"| `{finding.file}` | {finding.output.line} | `{finding.output.node}` | "
+                f"{finding.report.get('inward_shell_count', 0)} | {finding.report.get('folded_face_count', 0)} | "
+                f"{finding.report.get('unoriented_edge_count', 0)} | {first} |"
+            )
+    else:
+        lines.append("none")
+    nodes = {}
+    for finding in wound:
+        for statement, calls, _ in winding_origins(finding.winding):
+            node_type = statement.split(" = ", 1)[-1].split(" (", 1)[0]
+            nodes.setdefault(node_type, []).append(
+                f"`{statement}` in `{finding.file.name}` ({calls} call(s))"
+            )
+    lines += ["", "## Nodes that wind inward (one bug ticket each)", ""]
+    lines += [f"- **{node}**: " + "; ".join(where) for node, where in sorted(nodes.items())] or ["none"]
+    unchecked = [finding for finding in findings if "unchecked" in finding.winding]
+    if unchecked:
+        lines += ["", f"{len(unchecked)} output(s) not checked: {unchecked[0].winding['unchecked']}"]
+    return lines + [""]
+
+
+def all_bundled_files(checkout):
+    """Every bundled DSL of an Ixdar checkout that has an output (library and group files have none).
+
+    :param checkout: the Ixdar checkout or worktree
+    :return: absolute paths, sorted
+    """
+    return sorted(file.resolve() for file in (checkout / BUNDLED_ROOT).rglob("*.dsl"))
 
 
 def all_production_files(root):

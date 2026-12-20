@@ -34,7 +34,8 @@ def done(
 
     Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
     media the definition of done does not name; new nodes or classes with no reuse check or no
-    caller; Java edit violations and duplicate blocks; a production mesh that is not watertight; a film part failing its
+    caller; Java edit violations and duplicate blocks; a production mesh that is not watertight;
+    a changed DSL output with a shell wound inward or folded, naming the node, or a mirror hiding one; a film part failing its
     review gates. Then build, check the generated docs and the web bundle, run the ticket's
     verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
     refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
@@ -46,7 +47,7 @@ def done(
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
+        f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight and every changed DSL output's winding, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
         f"and check it runs the change, mark REVIEW once every worktree of the ticket passed"
     )
     worktree.sync(path, branch, main_branch)

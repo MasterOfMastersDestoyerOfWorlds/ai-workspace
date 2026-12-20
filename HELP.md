@@ -386,11 +386,10 @@ positional arguments:
                       diagnostics, cited papers, and the last agent note.
     sync              Rebase the uncommitted change onto the main branch and
                       leave it uncommitted again.
-    watertight        Build each output of the changed production DSLs
-                      headless and refuse any that is not a closed solid.
-    watertight-sweep  Count every production DSL's outputs and write a report
-                      listing each open one, so the existing assets can be
-                      ticketed.
+    watertight        Build each output of the changed DSLs headless; refuse
+                      one that is open or wound inward, naming the node.
+    watertight-sweep  Check every production DSL's outputs, and Ixdar's
+                      bundled DSLs' winding, and report each fault to ticket.
 
 options:
   -h, --help          show this help message and exit
@@ -507,7 +506,8 @@ Run every gate on a worktree's change and mark its ticket REVIEW once all of the
 
 Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
 media the definition of done does not name; new nodes or classes with no reuse check or no
-caller; Java edit violations and duplicate blocks; a production mesh that is not watertight; a film part failing its
+caller; Java edit violations and duplicate blocks; a production mesh that is not watertight;
+a changed DSL output with a shell wound inward or folded, naming the node, or a mirror hiding one; a film part failing its
 review gates. Then build, check the generated docs and the web bundle, run the ticket's
 verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
 refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
@@ -888,14 +888,16 @@ options:
 usage: ixd wt watertight [-h] [--file FILE] [--checkout CHECKOUT]
                          [worktree_name]
 
-Build each output of the changed production DSLs headless and refuse any that is not a closed solid.
+Build each output of the changed DSLs headless; refuse one that is open or wound inward, naming the node.
 
 The same gate ``wt done`` runs: every output (``out_<material>``, ``final``, each ``export_mesh``)
 of a ``.dsl`` the ticket changes under cromwell_movie's ``assets/`` or ``dsl/`` is counted by
 ``ixdar-cli mesh-topology`` and must have no boundary or non-manifold edge. An output is exempt
 when its DSL line, or the comment line above, says ``# open: <reason>``. The scene runs in the
 ticket's Ixdar worktree, else in a kept master checkout ``Ixdar/.ixd/worktrees/.watertight``.
-A refusal names the file, line, node and counts; the rules are in ``ixd/watertight.py``.
+All outputs, including bundled Ixdar DSLs, must have consistent winding, no inward shells
+and no folds through their own shell. A new mirror may not hide a fault. No exemption applies.
+``ixdar-cli mesh-dsl-winding`` names the first node that caused the fault.
 
 positional arguments:
   worktree_name        worktree path or bare name whose changed DSLs are
@@ -912,25 +914,28 @@ options:
 ```
 ### ixd wt watertight-sweep
 ```
-usage: ixd wt watertight-sweep [-h] [--root ROOT] [--report REPORT]
-                               [--checkout CHECKOUT]
+usage: ixd wt watertight-sweep [-h] [--root ROOT] [--bundled BUNDLED]
+                               [--report REPORT] [--checkout CHECKOUT]
+                               [--timeout TIMEOUT]
 
-Count every production DSL's outputs and write a report listing each open one, so the existing assets can be ticketed.
+Check every production DSL's outputs, and Ixdar's bundled DSLs' winding, and report each fault to ticket.
 
-The check ``wt done`` runs on a ticket's changed DSLs, run over all of them: every ``.dsl``
-under ``assets/`` and ``dsl/`` of the cromwell_movie repository (its main checkout unless
-``--root`` names others, such as a ticket's worktree). Outputs, markers and counting are
-``wt watertight``'s. The report is Markdown, written to ``reports/watertight-sweep.md`` here
-unless ``--report`` says otherwise: the totals, a table of every open output (file, line, node,
-boundary and non-manifold edges), every output marked open with its reason, every refused
-marker without a reason, and every output that could not be built. The exit code is 1 when any
-output is open without a marker.
+``wt watertight``'s check over every ``.dsl`` under ``assets/`` and ``dsl/`` of cromwell_movie
+(its main checkout unless ``--root`` names others), plus, with ``--bundled``, every DSL under an
+Ixdar checkout's ``ixdar-app/src/main/resources/dsl`` (winding only). The Markdown report, by
+default ``reports/watertight-sweep.md`` here, lists the open outputs, the exemptions, the
+failures, every output wound inward with the first node where the winding turned, and those
+nodes, one bug ticket each. The exit code is 1 when any output is refused.
 
 options:
   -h, --help           show this help message and exit
   --root ROOT          a cromwell_movie checkout or worktree to sweep
                        (repeatable), default the main checkout
+  --bundled BUNDLED    an Ixdar checkout whose bundled DSLs' winding is swept
+                       too (repeatable)
   --report REPORT      where to write the Markdown report
   --checkout CHECKOUT  the Ixdar checkout to run the scene in instead of the
                        master slot
+  --timeout TIMEOUT    seconds one output may take to build before its scene
+                       is stopped
 ```
