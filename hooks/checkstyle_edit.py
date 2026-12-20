@@ -114,6 +114,13 @@ INCREMENTAL_CONFIGURATION_TEXT = """<?xml version="1.0"?>
     <module name="ixdar.autofix.checkstyle.SingleCallerHelperCheck"/>
     <module name="ixdar.autofix.checkstyle.MethodVisibilityCheck"/>
     <module name="ixdar.autofix.checkstyle.FeatureEnvyCheck"/>
+    <module name="MatchXpath">
+      <property name="id" value="NestedClass"/>
+      <property name="query"
+                value="//CLASS_DEF[not(parent::COMPILATION_UNIT)]/IDENT | //RECORD_DEF[not(parent::COMPILATION_UNIT)]/IDENT"/>
+      <message key="matchxpath.match"
+               value="Named nested class or record. Move it to its own top-level file or keep the behavior on its owner."/>
+    </module>
     <module name="MethodLength">
       <property name="max" value="150"/>
       <property name="tokens" value="METHOD_DEF,CTOR_DEF"/>
@@ -458,7 +465,7 @@ def hunk_lines(diff_lines):
 
 
 def new_method_violations(classpath, path):
-    """Returns the single-caller and visibility violations on lines this change adds."""
+    """Return incremental Checkstyle violations on lines this change adds."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(INCREMENTAL_CONFIGURATION, "w", encoding="utf-8") as handle:
         handle.write(INCREMENTAL_CONFIGURATION_TEXT)
