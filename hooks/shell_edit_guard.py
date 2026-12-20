@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""PreToolUse hook on Bash: refuses to let tracked source be edited through the shell.
+"""Shared Bash PreToolUse hook for Claude and Codex.
+
+Keep Git read-only, reserve landing and archiving for the user, and run Ixdar headlessly.
+Check executable positions so searching for a command in the repository stays possible.
 
 Shell edits fail quietly. A drifted anchor in a `sed -i` or a python heredoc rewrites nothing
 and still reports success, and the change never reaches the diff the user reviews; the
@@ -72,6 +75,132 @@ READ_ADVICE = (
     "Use the Read tool, one call per file. Reading many files through Bash in one call "
     "overflows the harness output file and loses the content you asked for."
 )
+
+
+GIT_WRITES = frozenset(
+    "add am apply bisect branch checkout cherry-pick clean clone commit config fetch filter-branch "
+    "gc init merge mv notes prune pull push rebase remote reset restore revert rm sparse-checkout "
+    "stash submodule switch symbolic-ref tag update-index update-ref".split()
+)
+GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+WRAPPERS = {"env", "sudo", "time", "nice", "exec", "command", "uv", "uvx", "timeout", "start-process"}
+WRAPPER_VALUES = {
+    "--directory",
+    "--project",
+    "--python",
+    "--with",
+    "--with-editable",
+    "--from",
+    "--group",
+    "--extra",
+    "--env-file",
+    "--config-file",
+    "--cache-dir",
+    "--package",
+    "--index",
+    "--default-index",
+    "--user",
+    "-u",
+    "-n",
+    "-p",
+    "-c",
+    "--chdir",
+    "--unset",
+    "-workingdirectory",
+}
+CLI_NAMES = {"ixdar", "ixdar-cli", "ixdar_cli", "ixdar_automation_cli", "ixdar_automation_cli.ixdar_cli"}
+USER_ADVICE = "Use ixd wt for ticket changes. Only the user lands or archives work."
+HEADLESS_ADVICE = "Use ixdar-cli launch without --window, or ixdar-cli run-scene."
+
+
+def executable(token):
+    """Normalize a quoted Windows or Unix executable without discarding dotted module names."""
+    name = token.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return re.sub(r"\.(exe|cmd|bat|ps1|py)$", "", name)
+
+
+def skip_options(tokens, index, values):
+    """Return the next operand after options and their separately supplied values."""
+    while index < len(tokens) and tokens[index].startswith("-"):
+        option = tokens[index]
+        index += 2 if option in values else 1
+        if option == "--":
+            break
+    return index
+
+
+def denied_invocation(segment):
+    """Inspect executable positions only, so documentation searches and literal output stay readable."""
+    # shlex consumes bare Windows path separators as escapes.
+    tokens = [token.lower() for token in tokenize(re.sub(r"\\(?=[\w.])", "/", segment))]
+    index = 0
+    while index < len(tokens):
+        token = tokens[index]
+        index += 1
+        if token in {"&", "(", "{", "=", "then", "do", "-filepath"} or re.match(r"^\$?\w+=", token):
+            continue
+        if token.startswith("$") and tokens[index : index + 1] == ["="]:
+            continue
+        program = executable(token.lstrip("&({"))
+        if program == "start-process" and "-argumentlist" in tokens[index:]:
+            start = tokens.index("-argumentlist", index) + 1
+            # PowerShell accepts one argument string or a comma-separated array.
+            arguments = " ".join(tokens[start:]).replace("@(", "").rstrip(")")
+            tokens[start - 1 :] = arguments.replace(",", " ").split()
+        if program in WRAPPERS:
+            index = skip_options(tokens, index, WRAPPER_VALUES)
+            if program == "uv" and tokens[index : index + 1] == ["run"]:
+                index = skip_options(tokens, index + 1, WRAPPER_VALUES)
+            elif program == "timeout":
+                index += 1
+            continue
+        if program in PYTHON_PROGRAMS:
+            if tokens[index : index + 1] == ["-c"]:
+                return None
+            index = skip_options(tokens, index, set())
+            continue
+        if program in {"sh", "bash", "zsh", "powershell", "pwsh", "cmd"}:
+            for position in range(index, len(tokens) - 1):
+                if tokens[position] in {"-c", "-lc", "/c", "-command"}:
+                    return denied_command(" ".join(tokens[position + 1 :]))
+            return None
+        args = tokens[index:]
+        paths = token.replace("\\", "/")
+        if program == "git":
+            verbs = args[skip_options(args, 0, GIT_VALUE_OPTIONS) :]
+            if verbs and (
+                verbs[0] in GIT_WRITES or verbs[:2] in (["reflog", "delete"], ["reflog", "expire"])
+            ):
+                return "Git changes belong to the worktree tools", USER_ADVICE
+        if program in {"land", "worktree_land"} or re.search(r"(?:^|/)commands/(?:land|wt/archive)\b", paths):
+            return "landing and archiving belong to the user", USER_ADVICE
+        if program in {"ixd", "ixd.cli", "wt"}:
+            if (
+                args[:1] == ["land"]
+                or args[:2] == ["wt", "archive"]
+                or (program == "wt" and args[:1] == ["archive"])
+            ):
+                return "landing and archiving belong to the user", USER_ADVICE
+        if program == "gh" and args[:1] == ["api"]:
+            return "gh api is restricted", "Use the repository's supported read-only commands."
+        if program in CLI_NAMES or (token.startswith("$") and "launch" in args):
+            if any(arg.rstrip(")}").split("=")[0] == "--window" for arg in args):
+                return "Ixdar scenes must be headless", HEADLESS_ADVICE
+        return None
+    return None
+
+
+def denied_command(command):
+    """Check each invocation separately, leaving quoted literals and here-document contents alone."""
+    command = re.sub(r"[\\`]\r?\n", "", command)
+    # A single & starts a command in PowerShell and separates commands in Bash.
+    masked = strip_quoted_spans(command)
+    separated = "".join(";" if masked[index] == "&" else char for index, char in enumerate(command))
+    for segment in split_segments(separated):
+        violation = denied_invocation(segment)
+        if violation:
+            return violation
+    return None
 
 
 def arguments_after_program(tokens):
@@ -179,6 +308,9 @@ def script_path_literals(script):
 def find_violation(command, cwd):
     """Returns a reason and the advice to print, or None when the command may run."""
     stripped, bodies = strip_heredoc_bodies(command)
+    denied = denied_command(stripped)
+    if denied:
+        return denied
 
     for match in re.finditer(
         r"""(?ix)(?:^|[;|\n&{])\s*(?:set-content|add-content|out-file|tee-object)\b"""
