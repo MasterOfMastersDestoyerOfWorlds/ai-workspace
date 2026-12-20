@@ -4,9 +4,8 @@ Most of the user's review feedback on film parts is "it does not look like the r
 not judge the match; it makes the missing comparison impossible to skip.
 
 * ``references`` collects what a film ticket was built from: the images named on ``references:`` lines
-  of its definition of done (``references: assets/refs/willow.jpg, assets/refs/tree.png``), a
-  ticket's own ``references`` list, every file the change adds under a ``refs/`` or ``reference/``
-  folder, and the ``concept.png`` of a Trellis part (the Krea image Trellis made the mesh from). A
+  of its definition of done (``references: tmp/refs/willow.jpg, tmp/refs/tree.png``), a
+  ticket's own ``references`` list and the ``tmp/<part>/concept.png`` of a Trellis part. A
   film ticket with no honest reference says so on a line ``references: none <reason>``.
 * ``compose`` (``ixd compare <ticket>``) writes ``tmp/<ID>-compare-<n>.png`` in the ticket's
   cromwell_movie worktree: the reference on the left, the part's ``preview.png`` (three views) on the
@@ -57,22 +56,16 @@ def declared(branch, root):
     files, unresolved = [], []
     for entry in entries:
         candidate = Path(entry)
-        candidate = candidate if candidate.is_absolute() else root / candidate
+        if not candidate.is_absolute():
+            # An older ticket can keep its path when the reference moves under ignored tmp/.
+            mirror = root / "tmp" / candidate
+            candidate = root / candidate
+            if not candidate.is_file() and mirror.is_file():
+                candidate = mirror
         (files if candidate.is_file() and candidate.suffix.lower() in IMAGE_SUFFIXES else unresolved).append(
             candidate if candidate.is_file() else entry
         )
     return files, reason, unresolved
-
-
-def added_references(root):
-    """The image files the change adds under a ``refs/`` or ``reference/`` folder."""
-    return [
-        root / name
-        for name, added in film_contract.changed_files(root)
-        if added
-        and name.lower().endswith(IMAGE_SUFFIXES)
-        and any(folder in name.split("/")[:-1] for folder in film_contract.REFERENCE_FOLDERS)
-    ]
 
 
 def touched_parts(root):
@@ -82,11 +75,10 @@ def touched_parts(root):
 
 def concepts(root, parts):
     """The ``concept.png`` of each touched Trellis part, as (part, file) pairs."""
-    found = asset_paths.part_folders(root)
     return [
-        (part, asset_paths.part_dir(part, root, found) / "concept.png")
+        (part, root / "tmp" / part / "concept.png")
         for part in parts
-        if (asset_paths.part_dir(part, root, found) / "concept.png").is_file()
+        if (root / "tmp" / part / "concept.png").is_file()
     ]
 
 
@@ -98,7 +90,6 @@ def all_references(branch, root):
     :return: (image files, ``none`` reason or None, unresolved entries)
     """
     files, reason, unresolved = declared(branch, root)
-    files += added_references(root)
     files += [concept for _, concept in concepts(root, touched_parts(root))]
     return list(dict.fromkeys(files)), reason, unresolved
 
@@ -155,7 +146,7 @@ def compose(branch, part="", render=""):
         if not preview.is_file():
             raise SystemExit(f"--render {render}: no such image in {root}")
     else:
-        folder = asset_paths.part_dir(chosen, root)
+        folder = root / "tmp" / chosen
         preview = folder / "preview.png"
         if not chosen or not preview.is_file():
             shown = folder.relative_to(root).as_posix() if chosen else "<part folder>"
@@ -166,13 +157,13 @@ def compose(branch, part="", render=""):
             )
     references, _, unresolved = all_references(branch, root)
     if unresolved:
-        print(
-            f"== compare: not images in the worktree (save them under assets/refs/): {', '.join(unresolved)}"
+        raise SystemExit(
+            f"Missing reference images (save them under tmp/refs/): {', '.join(map(str, unresolved))}"
         )
     if not references:
         raise SystemExit(
             f"{branch} lists no reference: add `references: <image>, ...` to its definition of done "
-            f"(images saved under assets/refs/), or `references: none <reason>` when there is none"
+            f"(images saved under tmp/refs/), or `references: none <reason>` when there is none"
         )
     ticket_id = branch.upper()
     written = []
@@ -201,16 +192,17 @@ def require_compare(path, branch):
         return
     references, reason, unresolved = all_references(branch, root)
     ticket_id = branch.upper()
+    if unresolved:
+        raise SystemExit(f"{ticket_id} has missing reference images: {', '.join(map(str, unresolved))}")
     if reason is not None and not references:
         print(f"== compare: {ticket_id} has no reference: {reason}")
         return
     if not references:
         raise SystemExit(
             f"{ticket_id} lists no reference and no `references: none <reason>` line in its definition of "
-            f"done; nothing marked. Save the picture it is built from under assets/refs/, name it "
-            f'(`generate_board.py update {ticket_id} --append-definition-of-done "references: assets/refs/<file>"`), '
+            f"done; nothing marked. Save the picture it is built from under tmp/refs/, name it "
+            f'(`generate_board.py update {ticket_id} --append-definition-of-done "references: tmp/refs/<file>"`), '
             f"then run `ixd compare {branch}`."
-            + (f"\n  not images in the worktree: {', '.join(unresolved)}" if unresolved else "")
         )
     sheets = compare_images(root, ticket_id)
     found = asset_paths.part_folders(root)

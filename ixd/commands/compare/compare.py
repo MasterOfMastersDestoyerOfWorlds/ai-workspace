@@ -10,9 +10,9 @@ from ...registry import CliOption, cli_command
 def compare(ticket: Annotated[str, CliOption(positional=True)], part: str = "", render: str = "") -> int:
     """Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
 
-    The references are the images on ``references:`` lines of the definition of done, files the
-    change adds under a ``refs/`` or ``reference/`` folder, and a Trellis part's ``concept.png``;
-    the render is the part's three-view ``preview.png``. Both are scaled to one height and captioned,
+    List reference images under ignored ``tmp/refs/`` on the definition of done's ``references:``
+    line. Keep a Trellis concept beside the three-view render in ``tmp/<part>/preview.png``.
+    Both are scaled to one height and captioned,
     one image per reference, in the ticket's cromwell_movie worktree, with no pose matching.
     ``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) or no
     comparison newer than ``source.glb``; ``ixd review`` shows these images first.

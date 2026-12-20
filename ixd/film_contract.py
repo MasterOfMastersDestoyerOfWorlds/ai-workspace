@@ -7,12 +7,12 @@ cromwell_movie (the ticket's own, whichever repository ``wt done`` was started i
 For every part folder the change adds or touches (found by its id anywhere under ``assets/``, as
 ``ixd/asset_paths.py`` does, e.g. ``assets/westminster/abbey/<part>/``):
 
-* ``source.glb``, ``part.blend``, ``part.json`` and ``preview.png`` exist, and ``labels.json`` when
+* ``source.glb`` and ``part.json`` exist, and ``labels.json`` when
   ``part.json`` lists labels;
 * ``part.json`` has ``id``, ``source``, ``dsl`` and ``used_by``, and the ``dsl`` file exists;
-* ``preview.png`` is newer than ``source.glb`` and shows three views (width at least 2.5 times the
+* ``tmp/<part>/preview.png`` is newer than ``source.glb`` and shows three views (width at least 2.5 times the
   height), else three ``preview*.png`` files sit beside it;
-* a ``trellis`` part keeps ``concept.png`` and ``prompt.txt`` next to the mesh;
+* a ``trellis`` part keeps its concept with the preview and its prompt beside the mesh;
 * every reference the change adds under a ``refs/`` or ``reference/`` folder has a ``SOURCES.md`` row
   (file, a URL, author, year, licence) in that folder or the ``assets/`` folder above it.
 
@@ -30,9 +30,8 @@ from . import asset_paths, checkout_guard, worktree
 
 FILM_REPO = "cromwell_movie"
 PARTS_FOLDER = ("assets", "parts")
-REQUIRED_FILES = ("source.glb", "part.blend", "part.json", "preview.png")
+REQUIRED_FILES = ("source.glb", "part.json")
 REQUIRED_FIELDS = ("id", "source", "dsl", "used_by")
-TRELLIS_FILES = ("concept.png", "prompt.txt")
 REFERENCE_FOLDERS = ("refs", "reference")
 SOURCES_FILE = "SOURCES.md"
 MIN_SOURCES_CELLS = 5
@@ -113,23 +112,35 @@ def part_problems(root, name):
         problems.append(f"{shown}/part.json names dsl {info['dsl']}, which does not exist in the worktree")
     if info.get("labels") and not (folder / "labels.json").is_file():
         problems.append(f"{shown}/labels.json is missing, and part.json lists {len(info['labels'])} label(s)")
-    preview, source = folder / "preview.png", folder / "source.glb"
+    evidence = root / "tmp" / name
+    preview, source = evidence / "preview.png", folder / "source.glb"
+    if not preview.is_file():
+        problems.append(f"tmp/{name}/preview.png is missing: render three views under ignored tmp/")
     if preview.is_file() and source.is_file() and preview.stat().st_mtime < source.stat().st_mtime:
-        problems.append(f"{shown}/preview.png is older than source.glb: render it again from the new mesh")
+        problems.append(f"tmp/{name}/preview.png is older than source.glb: render it again from the new mesh")
     if preview.is_file():
         size = png_size(preview)
-        siblings = list(folder.glob("preview*.png"))
-        if size is not None and size[0] < THREE_VIEWS_RATIO * size[1] and len(siblings) < 3:
+        siblings = (
+            [
+                p
+                for p in evidence.glob("preview*.png")
+                if png_size(p) and p.stat().st_mtime >= source.stat().st_mtime
+            ]
+            if source.is_file()
+            else []
+        )
+        if not size:
+            problems.append(f"tmp/{name}/preview.png has no valid PNG header")
+        elif size[0] < THREE_VIEWS_RATIO * size[1] and len(siblings) < 3:
             problems.append(
-                f"{shown}/preview.png is {size[0]}x{size[1]}: it must show three views side by side "
+                f"tmp/{name}/preview.png is {size[0]}x{size[1]}: it must show three views side by side "
                 f"(width at least {THREE_VIEWS_RATIO} times the height), or be three preview*.png files"
             )
     if info.get("source") == "trellis":
-        problems += [
-            f"{shown}/{file} is missing: a Trellis part keeps the Krea image and prompt beside the mesh"
-            for file in TRELLIS_FILES
-            if not (folder / file).is_file()
-        ]
+        if not (folder / "prompt.txt").is_file():
+            problems.append(f"{shown}/prompt.txt is missing")
+        if not (evidence / "concept.png").is_file():
+            problems.append(f"tmp/{name}/concept.png is missing")
     return problems
 
 

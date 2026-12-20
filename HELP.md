@@ -95,9 +95,9 @@ usage: ixd compare [-h] [--part PART] [--render RENDER] ticket
 
 Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right.
 
-The references are the images on ``references:`` lines of the definition of done, files the
-change adds under a ``refs/`` or ``reference/`` folder, and a Trellis part's ``concept.png``;
-the render is the part's three-view ``preview.png``. Both are scaled to one height and captioned,
+List reference images under ignored ``tmp/refs/`` on the definition of done's ``references:``
+line. Keep a Trellis concept beside the three-view render in ``tmp/<part>/preview.png``.
+Both are scaled to one height and captioned,
 one image per reference, in the ticket's cromwell_movie worktree, with no pose matching.
 ``wt done`` refuses a film ticket with no reference (or ``references: none <reason>``) or no
 comparison newer than ``source.glb``; ``ixd review`` shows these images first.
@@ -504,11 +504,11 @@ usage: ixd wt done [-h] [--fresh-baseline] [worktree_name]
 
 Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
-Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
-media the definition of done does not name; new nodes or classes with no reuse check or no
-caller; Java edit violations and duplicate blocks; a production mesh that is not watertight;
-a changed DSL output with a shell wound inward or folded, naming the node, or a mirror hiding one; a film part failing its
-review gates. Then build, check the generated docs and the web bundle, run the ticket's
+Before sync and after generation, reject images, Blender files and backups, Blender scripts
+and Python geometry helpers in all linked proposals. Keep review evidence under ignored tmp/.
+Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
+Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
+Then build, check the generated docs and web bundle, run the ticket's
 verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
 refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
 the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
@@ -528,9 +528,9 @@ usage: ixd wt gates [-h] [--skip-build] [worktree_name]
 
 Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it.
 
-In order: the ``expect:`` acceptance sheet (definition of done or ``dsl/plans/<object>.md``)
-against each output's ``mesh-topology``, the film part contract (``part.json``, a ``preview.png``
-newer than ``source.glb``, Trellis concept and prompt, ``SOURCES.md``, a ``<ID>: ...`` launch
+Check all linked proposals for Blender files, scripts and images, then the ``expect:``
+acceptance sheet against each output's ``mesh-topology``, the film part contract (``part.json``,
+``tmp/<part>/preview.png`` newer than ``source.glb``, Trellis evidence, ``SOURCES.md``, a launch
 entry), the reference comparison, no render in a main checkout, and the film site's models row.
 Each refuses with the file and the rule. Shows what ``wt done`` will say without moving a
 worktree already in REVIEW.

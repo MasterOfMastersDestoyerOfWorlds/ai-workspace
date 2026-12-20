@@ -9,7 +9,17 @@ import time
 import xml.etree.ElementTree as ElementTree
 from typing import Annotated
 
-from ... import diagnostics, launch_check, perf, review_gates, reuse, watertight, webbuild, worktree
+from ... import (
+    diagnostics,
+    launch_check,
+    perf,
+    proposal_files,
+    review_gates,
+    reuse,
+    watertight,
+    webbuild,
+    worktree,
+)
 from ...registry import CliOption, cli_command
 from ..review import review as review_command
 
@@ -32,11 +42,11 @@ def done(
 ) -> int:
     """Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
-    Sync, then refuse: a missing review summary or a bug with no re-run incident; diagnostics or
-    media the definition of done does not name; new nodes or classes with no reuse check or no
-    caller; Java edit violations and duplicate blocks; a production mesh that is not watertight;
-    a changed DSL output with a shell wound inward or folded, naming the node, or a mirror hiding one; a film part failing its
-    review gates. Then build, check the generated docs and the web bundle, run the ticket's
+    Before sync and after generation, reject images, Blender files and backups, Blender scripts
+    and Python geometry helpers in all linked proposals. Keep review evidence under ignored tmp/.
+    Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
+    Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
+    Then build, check the generated docs and web bundle, run the ticket's
     verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
     refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
     the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
@@ -45,6 +55,7 @@ def done(
     :param fresh_baseline: run master's side of the benchmarks again, ignoring the recorded baselines
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
+    proposal_files.require_clean_proposal(path, branch)
     tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
         f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight and every changed DSL output's winding, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
@@ -355,7 +366,7 @@ def require_no_leftover_diagnostics(path, branch):
 
 
 def require_no_stray_media(path, branch):
-    """Refuse a ``.glb`` in the diff outright, and an image, video or mesh file outside ``tmp/`` the definition of done does not name.
+    """Check remaining meshes and videos after the unconditional proposal exclusions.
 
     :param path: the worktree directory
     :param branch: its branch, whose upper-cased name is the ticket id
@@ -365,7 +376,7 @@ def require_no_stray_media(path, branch):
     left = diagnostics.unaccounted(findings, ticket.get("definition-of-done", ""))
     if not left:
         print(
-            f"== media: {len(findings)} image or mesh file(s) added outside tmp/, all named in the definition of done"
+            f"== media: {len(findings)} video or mesh file(s) added outside tmp/, all named in the definition of done"
         )
         return
     ticket_id = ticket.get("id", branch.upper())
@@ -382,9 +393,7 @@ def require_no_stray_media(path, branch):
             "ignored them gets it with `ixd wt sync`), or move them under tmp/, or delete them."
         ]
     if others:
-        message += [
-            f"{len(others)} image, video or mesh file(s) outside tmp/ the definition of done does not name:"
-        ]
+        message += [f"{len(others)} video or mesh file(s) outside tmp/ the definition of done does not name:"]
         message += [f"  {name}" for name in others]
         message += [
             "Screenshots and scratch output belong under tmp/ (ignored): move or delete each one. When a file "
@@ -563,6 +572,7 @@ def mark_review(branch, path):
     :param branch: the worktree's branch, whose upper-cased name is the ticket id
     :param path: the worktree that just passed
     """
+    proposal_files.require_clean_proposal(path, branch)
     record = path / "tmp" / f"{branch}-done.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"diff": diff_digest(path), "time": time.time()}), encoding="utf-8")
