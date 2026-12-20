@@ -218,6 +218,101 @@ def split_comment(line):
     return line, ""
 
 
+def ixdar_glb(path):
+    """Identify a copied Ixdar export by the GLB JSON chunk, without reading its mesh buffers."""
+    if path.suffix.lower() != ".glb" or not path.is_file():
+        return False
+    with path.open("rb") as stream:
+        header = stream.read(20)
+        if header[:4] != b"glTF" or header[16:20] != b"JSON":
+            return False
+        length = int.from_bytes(header[12:16], "little")
+        if length > path.stat().st_size - len(header):
+            return False
+        try:
+            metadata = json.loads(stream.read(length))
+        except (ValueError, UnicodeError):
+            return False
+        return metadata.get("asset", {}).get("generator") == "ixdar GltfMeshWriter"
+
+
+def generated_import(file, name):
+    """Recognize a reloaded part by its export target, including a DSL under the data root."""
+    if name.startswith(DATA_ROOT_PLACEHOLDER):
+        checkout = next((p for p in file.parents if (p / ".git").exists()), file.parent)
+        roots = {checkout, Path(os.environ.get(DATA_ROOT_VARIABLE) or checkout)}
+        name = name[len(DATA_ROOT_PLACEHOLDER) :].lstrip("/\\")
+    else:
+        roots = {file.parent}
+    for root in roots:
+        target = (root / name).resolve()
+        if ixdar_glb(target):
+            return True
+        producers = {file, target.parent.with_suffix(".dsl")}
+        info = target.parent / "part.json"
+        if info.is_file():
+            part = json.loads(info.read_text(encoding="utf-8-sig"))
+            if part.get("dsl"):
+                producers.update(parent / part["dsl"] for parent in info.parents)
+        for producer in producers:
+            if producer.is_file() and target in (p.resolve() for p in export_targets(producer)):
+                return True
+    return False
+
+
+def require_imported_repairs(files):
+    """Check repair inputs before the scene can hide a defect by dropping faces or shells.
+
+    Check group bodies as well as outputs. Only a load (optionally triangulated) establishes
+    an import. A group parameter could just as easily carry a generated mesh.
+    """
+    refusals = []
+    for file in files:
+        source = file.read_text(encoding="utf-8-sig")
+        if "repair_mesh" not in source:
+            continue
+        imports = {}
+        strings = []
+
+        def literal(match):
+            strings.append(match.group()[1:-1])
+            return f'"{len(strings) - 1}"'
+
+        code = "\n".join(split_comment(line)[0] for line in source.splitlines())
+        code = re.sub(r'"(?:\\.|[^"\\])*"', literal, code)
+        events = (
+            r"(?m)^[ \t]*(?P<scope>def\s+|end\b)|^[ \t]*(?P<node>\w+)\s*=\s*(?=\w+\s*\()|\brepair_mesh\s*\("
+        )
+        for match in re.finditer(events, code):
+            if match["scope"]:
+                imports.clear()
+                continue
+            expression = code[match.end() :]
+            if not match["node"]:
+                depth = 1
+                stop = len(expression)
+                for stop, char in enumerate(expression):
+                    depth += (char == "(") - (char == ")")
+                    if not depth:
+                        break
+                geometry = re.search(r"(?:^|,)\s*geometry\s*=\s*", expression[:stop])
+                expression = expression[geometry.end() : stop] if geometry else ""
+            expression = re.sub(r"^\s*(?:triangulate_mesh\s*\(\s*geometry\s*=\s*)?", "", expression)
+            load = re.match(r'load_mesh\s*\([^()]*?\bpath\s*=\s*"(\d+)"', expression)
+            ref = re.match(r"(\w+)\s*\.\s*geometry\b", expression)
+            name = strings[int(load[1])] if load else imports.get(ref[1]) if ref else None
+            if match["node"]:
+                imports[match["node"]] = name
+            elif not name or generated_import(file, name):
+                line = code.count("\n", 0, match.start()) + 1
+                refusals.append(f"{file}:{line}  repair_mesh on {name or 'unverified geometry'}")
+    if refusals:
+        raise SystemExit(
+            "repair_mesh is for external inputs such as scans. Fix generated geometry at its source. "
+            "For an import, repair the load_mesh output before modelling.\n" + "\n".join(refusals)
+        )
+
+
 def marker_of(comment):
     """The marker in one comment.
 
@@ -1138,6 +1233,7 @@ def require_watertight(path, branch):
             f"{BUNDLED_ROOT} in the change, nothing to count"
         )
         return []
+    require_imported_repairs(files + bundled)
     waiver = ((worktree.ticket_for(branch) or {}).get("not-watertight") or "").strip()
     if waiver:
         print(
