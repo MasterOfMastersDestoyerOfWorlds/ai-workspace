@@ -69,7 +69,7 @@ def link_target(link, page):
     :return: a Path, or None for a web link or another scheme
     """
     if link.startswith(VSCODE_PREFIX):
-        return Path(LINE_SUFFIX.sub("", urllib.parse.unquote(link[len(VSCODE_PREFIX) :])))
+        return Path(urllib.request.url2pathname(LINE_SUFFIX.sub("", urllib.parse.urlsplit(link).path)))
     parsed = urllib.parse.urlparse(link)
     if parsed.scheme == "file":
         return Path(urllib.request.url2pathname(urllib.parse.unquote(parsed.path)))

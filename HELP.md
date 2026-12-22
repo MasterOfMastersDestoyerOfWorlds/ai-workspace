@@ -209,12 +209,10 @@ usage: ixd review [-h] [--no-editor] [--page-only] [--refresh] [ticket]
 
 Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
-The page, written to ``~/.cache/ixd/review/<ID>.html``, answers why, what, where and how fast
-before any diff is opened: broken links, the film reference comparison, open decisions, the
-user's own words, the review summary, changed boundaries, repeated edits, files to read first,
-the measurements from ``tmp/<id>-measurements.json``, the launch entry and screenshots, then
-the definition of done. The worktree is the one in each repository the ticket's ``repo`` names.
-It also prints the REVIEW list's problems (a ticket in REVIEW with no worktree or no diff).
+The page at ``~/.cache/ixd/review/<ID>.html`` shows the request, changes, reference images,
+launch entry, measurements and definition of done. Missing linked ticket pages are generated too.
+Ticket actions can mark a reviewed ticket DONE and regenerate the board and all pages.
+The command starts a local listener on 127.0.0.1:18766 for these actions and prints REVIEW list problems.
 
     with no ticket, refresh every ticket in REVIEW and open nothing
 
@@ -340,63 +338,61 @@ status, sync, watertight, watertight-sweep
 
 positional arguments:
   subcommand
-    abort             Abandon an interrupted sync and restore the state the
-                      worktree was in before it.
-    archive           Commit a worktree's change, tag it archive/<name>,
-                      remove the worktree, mark the ticket ARCHIVED.
-    clusters          List the change's hunks grouped by the edit they make,
-                      with the rest as unclustered.
-    commit            Make one squashed commit of the whole diff on top of the
-                      main branch.
-    continue          After the conflict markers are gone, finish the
-                      interrupted sync.
-    done              Run every gate on a worktree's change and mark its
-                      ticket REVIEW once all of them pass.
-    export            Pack the working state of every repository into a folder
-                      that ``ixd wt import`` unpacks elsewhere.
-    gates             Run the deterministic review gates of ``wt done`` on a
-                      worktree, without syncing, building or marking it.
-    handoff           Save a dated handoff for wt status, or print the latest
-                      one.
-    import            Recreate an ``ixd wt export`` folder's worktrees,
-                      changes and files on this machine.
-    launch-add        Add one entry to the Ixdar worktree's
-                      .vscode/launch.json, keeping the file's comments.
-    launch-check      Run the ticket's launch entry once with the changed-
-                      method probe and refuse unless it shows the change.
-    launch-list       Print the launch entry names this worktree offers, with
-                      their scene arguments.
-    migrate           Move registered legacy worktrees to .ixd/worktrees,
-                      grouped by name.
-    new               Create the worktree and branch off the main branch, seed
-                      it, and print the agent brief.
-    perf              Run the ticket's perf-benchmarks in the worktree,
-                      compare with master's baseline, refuse a regression.
-    reset             Snapshot the whole uncommitted change, then reset the
-                      worktree to the commit it sits on.
-    restore           Copy a file or directory as it stood in snapshot
-                      ``<number>`` back into the worktree.
-    snapshots         List a worktree's snapshots, newest first, with the
-                      files each one changed.
-    stage-checkpoint  Stage the change as it stood at ``<checkpoint>``,
-                      leaving everything since unstaged.
-    stage-cluster     Stage exactly one cluster's hunks, numbered as ``ixd wt
-                      clusters`` lists them.
-    stage-like        Stage every hunk in the cluster of the hunk at
-                      ``<file>:<line>``, the line the cursor is on.
-    stage-moves       Uncommit the change, stage its move hunks, and leave
-                      every code hunk unstaged for review.
-    status            Show the branch, its refs, the changed files, added
-                      diagnostics, cited papers, and the last agent note.
-    sync              Rebase the uncommitted change onto the main branch and
-                      leave it uncommitted again.
-    watertight        Build each output of the changed DSLs headless; refuse
-                      one that is open or wound inward, naming the node.
-    watertight-sweep  Check every production DSL's outputs, and Ixdar's
-                      bundled DSLs' winding, and report each fault to ticket.
+    abort           Abandon an interrupted sync and restore the state the
+                    worktree was in before it.
+    archive         Commit a worktree's change, tag it archive/<name>, remove
+                    the worktree, mark the ticket ARCHIVED.
+    clusters        List the change's hunks grouped by the edit they make,
+                    with the rest as unclustered.
+    commit          Make one squashed commit of the whole diff on top of the
+                    main branch.
+    continue        After the conflict markers are gone, finish the
+                    interrupted sync.
+    done            Run every gate on a worktree's change and mark its ticket
+                    REVIEW once all of them pass.
+    gates           Run the deterministic review gates of ``wt done`` on a
+                    worktree, without syncing, building or marking it.
+    handoff         Save a dated handoff for wt status, or print the latest
+                    one.
+    launch-add      Add one entry to the Ixdar worktree's .vscode/launch.json,
+                    keeping the file's comments.
+    launch-check    Run the ticket's launch entry once with the changed-method
+                    probe and refuse unless it shows the change.
+    launch-list     Print the launch entry names this worktree offers, with
+                    their scene arguments.
+    migrate         Move registered legacy worktrees to .ixd/worktrees,
+                    grouped by name.
+    new             Create the worktree and branch off the main branch, seed
+                    it, and print the agent brief.
+    perf            Run the ticket's perf-benchmarks in the worktree, compare
+                    with master's baseline, refuse a regression.
+    reset           Snapshot the whole uncommitted change, then reset the
+                    worktree to the commit it sits on.
+    restore         Copy a file or directory as it stood in snapshot
+                    ``<number>`` back into the worktree.
+    snapshots       List a worktree's snapshots, newest first, with the files
+                    each one changed.
+    stage-checkpoint
+                    Stage the change as it stood at ``<checkpoint>``, leaving
+                    everything since unstaged.
+    stage-cluster   Stage exactly one cluster's hunks, numbered as ``ixd wt
+                    clusters`` lists them.
+    stage-like      Stage every hunk in the cluster of the hunk at
+                    ``<file>:<line>``, the line the cursor is on.
+    stage-moves     Uncommit the change, stage its move hunks, and leave every
+                    code hunk unstaged for review.
+    status          Show the branch, its refs, the changed files, added
+                    diagnostics, cited papers, and the last agent note.
+    sync            Rebase the uncommitted change onto the main branch and
+                    leave it uncommitted again.
+    watertight      Build each output of the changed DSLs headless; refuse one
+                    that is open or wound inward, naming the node.
+    watertight-sweep
+                    Check every production DSL's outputs, and Ixdar's bundled
+                    DSLs' winding, and report each fault to ticket.
 
 options:
-  -h, --help          show this help message and exit
+  -h, --help        show this help message and exit
 ```
 ### ixd wt abort
 ```

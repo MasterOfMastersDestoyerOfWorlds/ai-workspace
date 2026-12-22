@@ -25,7 +25,7 @@ from pathlib import Path
 from ... import diagnostics, launch_check
 from ... import worktree as wt
 from . import _changes as changes
-from . import _launch
+from . import _actions, _launch
 from . import _store as store
 from . import _top as top
 
@@ -70,6 +70,12 @@ section.alert h2 { color:var(--warn-line); }
 .button { display:inline-block; background:var(--accent); color:#0f1115; text-decoration:none;
   padding:8px 14px; border-radius:8px; font-weight:600; }
 .button.secondary { background:var(--badge); color:var(--fg); }
+.buttons select { cursor:pointer; border:1px solid var(--line); }
+.buttons [hidden] { display:none; }
+.buttons output, #confirm-done { flex-basis:100%; white-space:pre-wrap; overflow-wrap:anywhere;
+  background:var(--card); border-left:3px solid var(--accent); padding:10px 14px; }
+#confirm-done { white-space:normal; }
+.buttons output:empty { display:none; }
 a { color:var(--accent); }
 ol, ul { margin:0; padding-left:22px; }
 li { margin:4px 0; }
@@ -135,6 +141,8 @@ def paragraphs(text):
 
 def numbered(text):
     """A ``1. ... 2. ...`` string as an ordered list, or plain paragraphs when it is not numbered."""
+    if isinstance(text, list):
+        return bullet_list(text)
     items = [item.strip() for item in NUMBERED_ITEM.split(text) if item.strip()]
     if len(items) < 2 or not NUMBERED_ITEM.match(text.strip()):
         return paragraphs(text)
@@ -172,8 +180,9 @@ def linked_ticket(ticket_id):
     suffix = f" — {e(title)}" if title else ""
     badge = f' <span class="badge">{e(status)}</span>' if status else ""
     page = page_path(ticket_id)
-    marker = "" if page.exists() else ' <span class="muted">(page not rendered yet)</span>'
-    return f'<a href="{e(page.as_uri())}"><strong>{e(ticket_id.upper())}</strong></a>{suffix}{badge}{marker}'
+    if not other:
+        return f"<strong>{e(ticket_id.upper())}</strong> (ticket missing)"
+    return f'<a data-ticket="{e(ticket_id.upper())}" href="{e(page.as_uri())}"><strong>{e(ticket_id.upper())}</strong></a>{suffix}{badge}'
 
 
 def section(title, body, css=""):
@@ -790,7 +799,7 @@ def render(ticket, ticket_path, worktree_path, record):
             shown = ", ".join(wt.ticket_repos(ticket)) if label == "repo" else ticket[label]
             badges.append(f'<span class="badge">{label}: {e(shown)}</span>')
     badges += [f'<span class="badge">{e(name)}</span>' for name in ticket.get("subsystem", [])]
-    buttons = []
+    buttons = [_actions.dropdown(ticket_id, status)]
     if worktree_path:
         buttons.append(
             f'<a class="button" href="{e(vscode_link(worktree_path))}">Open worktree in VS Code</a>'

@@ -1,6 +1,7 @@
 """Open a ticket for review: its page in the browser and its worktree in VS Code."""
 
 import json
+import re
 import shutil
 import time
 import webbrowser
@@ -11,6 +12,7 @@ from typing import Annotated
 from ... import compare, editor, worktree
 from ... import review_integrity as integrity
 from . import _desktop as desktop
+from . import _actions as actions
 from . import _menu as menu
 from . import _page as review_page
 from . import _store as store
@@ -217,11 +219,39 @@ def write_page(ticket_id, data, ticket_path, path, record):
 
     :return: the page file
     """
-    page = review_page.page_path(ticket_id)
-    page.parent.mkdir(parents=True, exist_ok=True)
-    html = review_page.render(data, ticket_path, path, record)
-    page.write_text(top.with_link_report(html, page, (record or {}).get("film_links", ())), encoding="utf-8")
-    return page
+    render_pages({ticket_id: (data, ticket_path, path, record)})
+    return review_page.page_path(ticket_id)
+
+
+def render_pages(pending=None):
+    """Render all tickets, or a requested page and any missing linked pages, including cycles."""
+    if pending is None:
+        pending = {key: None for key in integrity.stored_tickets()}
+    store.cache_dir().mkdir(parents=True, exist_ok=True)
+    rendered = {}
+    while pending:
+        key, inputs = pending.popitem()
+        page = review_page.page_path(key)
+        if inputs is None:
+            source = worktree.ticket_path_for(key)
+            if not source:
+                continue
+            ticket = json.loads(source.read_text(encoding="utf-8"))
+            inputs = ticket, source, worktree_of(key, ticket), store.read_record(key)
+        html = review_page.render(*inputs)
+        rendered[page] = html, (inputs[-1] or {}).get("film_links", ())
+        for other in re.findall(r'data-ticket="([A-Z][A-Z0-9-]*-[0-9]+)"', html):
+            target = review_page.page_path(other)
+            if target not in rendered and not target.exists():
+                pending.setdefault(other, None)
+    # A pair of tickets can link to each other. Publish both before checking either.
+    for page, (html, _) in rendered.items():
+        page.write_text(html, encoding="utf-8")
+    for page, (html, failures) in rendered.items():
+        checked = top.with_link_report(html, page, failures)
+        if checked != html:
+            page.write_text(checked, encoding="utf-8")
+    return len(rendered)
 
 
 def refresh_ticket(ticket_id, by):
@@ -305,12 +335,10 @@ def review(
 ) -> int:
     """Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
-    The page, written to ``~/.cache/ixd/review/<ID>.html``, answers why, what, where and how fast
-    before any diff is opened: broken links, the film reference comparison, open decisions, the
-    user's own words, the review summary, changed boundaries, repeated edits, files to read first,
-    the measurements from ``tmp/<id>-measurements.json``, the launch entry and screenshots, then
-    the definition of done. The worktree is the one in each repository the ticket's ``repo`` names.
-    It also prints the REVIEW list's problems (a ticket in REVIEW with no worktree or no diff).
+    The page at ``~/.cache/ixd/review/<ID>.html`` shows the request, changes, reference images,
+    launch entry, measurements and definition of done. Missing linked ticket pages are generated too.
+    Ticket actions can mark a reviewed ticket DONE and regenerate the board and all pages.
+    The command starts a local listener on 127.0.0.1:18766 for these actions and prints REVIEW list problems.
 
     :param ticket: ticket id such as ``craw-29``; omit it to pick one of the tickets in REVIEW, most recently done first, with the count of open tickets depending on it
     :param no_editor: open only the page, leaving VS Code alone
@@ -318,6 +346,7 @@ def review(
     :param refresh: recompute and store the ticket's checks (and the REVIEW list's) before opening;
         with no ticket, refresh every ticket in REVIEW and open nothing
     """
+    actions.ensure_running()
     if refresh and not ticket:
         refresh_all()
         return 0

@@ -304,12 +304,10 @@ Open a ticket's page in the browser and its worktree in VS Code, or pick one in 
 ixd review [TICKET] [--no-editor] [--page-only] [--refresh]
 ```
 
-The page, written to ``~/.cache/ixd/review/<ID>.html``, answers why, what, where and how fast
-before any diff is opened: broken links, the film reference comparison, open decisions, the
-user's own words, the review summary, changed boundaries, repeated edits, files to read first,
-the measurements from ``tmp/<id>-measurements.json``, the launch entry and screenshots, then
-the definition of done. The worktree is the one in each repository the ticket's ``repo`` names.
-It also prints the REVIEW list's problems (a ticket in REVIEW with no worktree or no diff).
+The page at ``~/.cache/ixd/review/<ID>.html`` shows the request, changes, reference images,
+launch entry, measurements and definition of done. Missing linked ticket pages are generated too.
+Ticket actions can mark a reviewed ticket DONE and regenerate the board and all pages.
+The command starts a local listener on 127.0.0.1:18766 for these actions and prints REVIEW list problems.
 
     with no ticket, refresh every ticket in REVIEW and open nothing
 
