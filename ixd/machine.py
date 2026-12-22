@@ -25,6 +25,7 @@ import platform
 import re
 import shutil
 import subprocess
+from datetime import datetime, timezone
 from pathlib import Path
 
 from .paths import MANIFEST, REPO_HOME_VARIABLE, WORKSPACE_ROOT, repo_home
@@ -182,13 +183,29 @@ def same_repository(left, right):
     return bool(left) and key(left) == key(right)
 
 
+def fetch_repository(target, dry_run):
+    """Fetches from origin; returns True on success, False when the remote is unreachable."""
+    print(f"  $ git -C {target} fetch --quiet origin")
+    if dry_run:
+        return True
+    result = subprocess.run(
+        ["git", "-C", str(target), "fetch", "--quiet", "origin"],
+        capture_output=True,
+        text=True,
+    )
+    return result.returncode == 0
+
+
 def clone_repositories(home, manifest, dry_run):
-    """Clones every manifest entry that has no checkout under home."""
+    """Clones every manifest entry that has no checkout under home; fetches present ones."""
     print(f"== repositories under {home}")
     for name, entry in manifest.items():
         target = home / name
         if (target / ".git").exists():
-            print(f"  {name}: present")
+            if fetch_repository(target, dry_run):
+                print(f"  {name}: present")
+            else:
+                print(f"  {name}: present but fetch failed — remote may be unreachable or needs credentials")
             continue
         if not entry.get("url"):
             print(f"  {name}: not present, and it has no remote to clone from; copy it to {target} by hand")
@@ -292,6 +309,27 @@ def update_profile(path, home, dry_run):
         path.write_text("\n".join(kept + [wanted]) + "\n", encoding="utf-8")
 
 
+PATH_ENV_LINE = '. "$HOME/.local/bin/env"'
+
+
+def ensure_local_bin_on_path(path, dry_run):
+    """Adds a line sourcing ~/.local/bin/env to a POSIX shell profile if not already present.
+
+    uv installs tools into ~/.local/bin; non-interactive shells (ssh, agents) read ~/.zshenv but
+    not ~/.zshrc, so PATH misses the directory unless this file is sourced.
+
+    :param path: the profile file to update (typically ~/.zshenv)
+    :param dry_run: print without writing
+    """
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+    if PATH_ENV_LINE in lines:
+        print(f"  {path}: ~/.local/bin/env already sourced")
+        return
+    print(f"  {path}: {PATH_ENV_LINE}")
+    if not dry_run:
+        path.write_text("\n".join(lines + [PATH_ENV_LINE]) + "\n", encoding="utf-8")
+
+
 def configure_shell(home, dry_run):
     """Makes REPO_HOME visible to new terminals, so wt and land see the same value as Claude."""
     if platform.system() == "Windows":
@@ -301,7 +339,30 @@ def configure_shell(home, dry_run):
     if shell == "fish":
         run(["fish", "-c", f"set -Ux {REPO_HOME_VARIABLE} '{home}'"], dry_run=dry_run)
         return
-    update_profile(Path.home() / SHELL_PROFILES.get(shell, ".profile"), home, dry_run)
+    profile_path = Path.home() / SHELL_PROFILES.get(shell, ".profile")
+    update_profile(profile_path, home, dry_run)
+    if shell == "zsh":
+        ensure_local_bin_on_path(Path.home() / ".zshenv", dry_run)
+
+
+def autofix_head_timestamp(autofix):
+    """Returns the commit timestamp of HEAD in the autofix checkout, or None on failure."""
+    result = subprocess.run(
+        ["git", "-C", str(autofix), "log", "-1", "--format=%ct"],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return datetime.fromtimestamp(int(result.stdout.strip()), tz=timezone.utc)
+
+
+def artifact_jar_mtime(artifact_dir):
+    """Returns the mtime of the newest jar in the artifact directory, or None when absent."""
+    jars = list(artifact_dir.rglob("*.jar"))
+    if not jars:
+        return None
+    return datetime.fromtimestamp(max(j.stat().st_mtime for j in jars), tz=timezone.utc)
 
 
 BLENDER_NAME = "blender.exe" if platform.system() == "Windows" else "blender"
@@ -456,18 +517,25 @@ def install_blender(no_shell, dry_run):
 
 
 def install_autofix(home, dry_run):
-    """Builds the checkstyle artifact into ~/.m2 once, so Ixdar compiles and the edit hook runs."""
+    """Builds the checkstyle artifact into ~/.m2, reinstalling when the checkout is newer."""
     print("== autofix artifact")
     autofix = home / "autofix"
     if not (autofix / "pom.xml").is_file():
         print("  no autofix checkout; skipped")
         return
-    if AUTOFIX_ARTIFACT.is_dir():
-        print(f"  installed in {AUTOFIX_ARTIFACT}")
-        return
     if shutil.which("mvn") is None:
         print("  mvn is not on PATH; run `mvn -q install -DskipTests` in autofix once it is")
         return
+    if AUTOFIX_ARTIFACT.is_dir():
+        head_time = autofix_head_timestamp(autofix)
+        jar_time = artifact_jar_mtime(AUTOFIX_ARTIFACT)
+        if head_time and jar_time and jar_time >= head_time:
+            print(f"  installed in {AUTOFIX_ARTIFACT} (up to date, HEAD {head_time.date()})")
+            return
+        if head_time and jar_time:
+            print(f"  stale: artifact {jar_time.date()} < checkout HEAD {head_time.date()}; reinstalling")
+        else:
+            print(f"  installed in {AUTOFIX_ARTIFACT}; could not compare timestamps, reinstalling")
     run(["mvn", "-q", "install", "-DskipTests"], cwd=autofix, dry_run=dry_run)
 
 
