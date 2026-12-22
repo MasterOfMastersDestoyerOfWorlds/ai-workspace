@@ -121,8 +121,9 @@ uv run black ixd hooks
 | [`ixd docs`](#ixd-docs) | Write the command reference into README.md and HELP.md from the docstrings. |
 | [`ixd land`](#ixd-land) | Merge a worktree's change into the main branch and clean up after it. |
 | [`ixd ninfer`](#ixd-ninfer) | Start ninfer in the Windows box's WSL distro and make sure pi's models.json points at it. |
+| [`ixd repo`](#ixd-repo) | Go to a repository in VS Code: focus the window on its main checkout, or open one. |
 | [`ixd review`](#ixd-review) | Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW. |
-| [`ixd setup`](#ixd-setup) | Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix. |
+| [`ixd setup`](#ixd-setup) | Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix, bind the repository key. |
 | [`ixd ssh setup`](#ixd-ssh-setup) | Send the Windows-side OpenSSH setup script to a peer, keyed to this machine, and test it. |
 | [`ixd stats`](#ixd-stats) | Print wall time by activity, thinking pauses, slow calls, errors and repeated command shapes. |
 | [`ixd wt abort`](#ixd-wt-abort) | Abandon an interrupted sync and restore the state the worktree was in before it. |
@@ -294,6 +295,28 @@ already up is left alone, and the proxy is repointed either way.
 | `--stop` | off | stop the server instead, giving the GPU back |
 | `--check` | off | report the state without starting anything |
 
+## repo
+
+### ixd repo
+
+Go to a repository in VS Code: focus the window on its main checkout, or open one.
+
+```
+ixd repo [NAME] [--list]
+```
+
+With no name, a searchable list opens in Omarchy's menu: Ixdar, ai-workspace, the other
+repositories of repos.json, then every other git checkout under REPO_HOME. Each row shows the
+branch and where the checkout is already open. ``ixd setup`` puts the list on SUPER+SHIFT+N.
+
+Only main checkouts are offered, never worktrees, and the branch is never switched. Away from
+Hyprland there is no list to pick from, so a name is needed.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| NAME | — | the repository's folder name, in any case; omit it to pick from the list |
+| `--list` | off | print the repositories and open nothing |
+
 ## review
 
 ### ixd review
@@ -322,15 +345,17 @@ The command starts a local listener on 127.0.0.1:18766 for these actions and pri
 
 ### ixd setup
 
-Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
+Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix, bind the repository key.
 
 ```
-ixd setup [--repo-home REPO-HOME] [--dry-run] [--no-shell] [--no-tools] [--no-maven] [--no-blender] [--scene-host SCENE-HOST]
+ixd setup [--repo-home REPO-HOME] [--dry-run] [--no-shell] [--no-tools] [--no-maven] [--no-blender] [--no-desktop] [--repo-key REPO-KEY] [--scene-host SCENE-HOST]
 ```
 
 Every step is idempotent, so rerunning after a partial failure is safe. REPO_HOME defaults to the
 directory holding this checkout, because the other repositories are its siblings. It is written to
 .claude/settings.local.json for Claude sessions and to the shell profile for terminals.
+
+On an Omarchy desktop ``--repo-key`` opens the ``ixd repo`` list, from ~/.config/hypr/ixd.lua.
 
 ``--scene-host user@machine`` runs only its own step: it records where Ixdar scene JVMs run in
 ~/.config/ixd/machine.json, and ``ixd wt new`` hands it to every new Ixdar worktree.
@@ -343,6 +368,8 @@ directory holding this checkout, because the other repositories are its siblings
 | `--no-tools` | off | skip installing the commands and difftastic, and syncing the environment |
 | `--no-maven` | off | skip installing the autofix artifact into ~/.m2 |
 | `--no-blender` | off | skip finding Blender, putting its folder on PATH and recording BLENDER |
+| `--no-desktop` | off | skip binding the repository key in Hyprland |
+| `--repo-key` | `SUPER + SHIFT + N` | the Hyprland key that opens the repository list; setup prints what it replaces, and backs up hyprland.lua before adding the line that loads the binding |
 | `--scene-host` | — | ssh destination (or ``local`` to clear) that scenes run on; checked with one ssh call, which also lists its Java runtimes against this machine's; does nothing else |
 
 ## ssh

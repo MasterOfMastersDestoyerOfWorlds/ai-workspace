@@ -10,6 +10,8 @@
                    added to the user PATH (registry on Windows, the shell profile elsewhere), and
                    BLENDER=<exe> in .claude/settings.local.json for sessions started earlier
   5. autofix       mvn install of the checkstyle artifact Ixdar's build and the edit hook need
+  6. repo key      on an Omarchy desktop, the Hyprland key that opens the `ixd repo` list
+                   (hyprland_key.py)
 
 Every step is idempotent, so rerunning after a partial failure is safe. Works on Linux, macOS and
 Windows.
@@ -28,6 +30,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
+from . import hyprland_key
 from .paths import MANIFEST, REPO_HOME_VARIABLE, WORKSPACE_ROOT, repo_home
 
 LOCAL_SETTINGS = WORKSPACE_ROOT / ".claude" / "settings.local.json"
@@ -539,7 +542,16 @@ def install_autofix(home, dry_run):
     run(["mvn", "-q", "install", "-DskipTests"], cwd=autofix, dry_run=dry_run)
 
 
-def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_maven=False, no_blender=False):
+def prepare(
+    given_home="",
+    dry_run=False,
+    no_shell=False,
+    no_tools=False,
+    no_maven=False,
+    no_blender=False,
+    no_desktop=False,
+    repo_key=hyprland_key.DEFAULT_KEY,
+):
     """Prepare this machine, running the steps in the module docstring.
 
     :param given_home: where the repositories should live, or empty for the default
@@ -548,6 +560,8 @@ def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_mav
     :param no_tools: skip installing the commands and syncing the environment
     :param no_maven: skip installing the autofix artifact
     :param no_blender: skip finding Blender and putting it on PATH
+    :param no_desktop: skip binding the repository key
+    :param repo_key: the Hyprland key that opens the repository list
     :return: the exit code, always zero when nothing raised
     """
     home = Path(os.path.expanduser(given_home)).resolve() if given_home else repo_home()
@@ -565,5 +579,7 @@ def prepare(given_home="", dry_run=False, no_shell=False, no_tools=False, no_mav
         install_blender(no_shell, dry_run)
     if not no_maven:
         install_autofix(home, dry_run)
+    if not no_desktop:
+        hyprland_key.install(home, repo_key, dry_run)
     print("done; open a new terminal so the shell picks up " + REPO_HOME_VARIABLE)
     return 0

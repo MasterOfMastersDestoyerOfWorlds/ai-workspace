@@ -7,7 +7,7 @@ on every machine and operating system.
 Resolution order:
 
 1. ``REPO_HOME`` environment variable, when set and non-empty (``setup`` writes it).
-2. The directory containing this ai-workspace checkout. The repositories are siblings, which
+2. The directory containing the ai-workspace main checkout. The repositories are siblings, which
    ``.claude/settings.json`` already assumes through its ``../Ixdar`` style directory entries.
 """
 
@@ -43,7 +43,14 @@ def repo_home():
     configured = os.environ.get(REPO_HOME_VARIABLE, "").strip()
     if configured:
         return Path(os.path.expanduser(configured)).resolve()
-    return WORKSPACE_ROOT.parent
+    return main_workspace().parent
+
+
+def main_workspace():
+    """The ai-workspace main checkout, also when this code runs from one of its worktrees."""
+    folder = WORKSPACE_ROOT.parent
+    in_worktree = any(folder.parts[-2:] == slot.parts for slot in WORKTREE_DIRS)
+    return folder.parent.parent if in_worktree else WORKSPACE_ROOT
 
 
 def repo_path(name):

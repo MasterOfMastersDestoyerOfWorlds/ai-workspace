@@ -20,10 +20,13 @@ positional arguments:
               after it.
     ninfer    Start ninfer in the Windows box's WSL distro and make sure pi's
               models.json points at it.
+    repo      Go to a repository in VS Code: focus the window on its main
+              checkout, or open one.
     review    Open a ticket's page in the browser and its worktree in VS Code,
               or pick one in REVIEW.
     setup     Clone the repositories, install the commands and difftastic,
-              record REPO_HOME, put Blender on PATH, install autofix.
+              record REPO_HOME, put Blender on PATH, install autofix, bind the
+              repository key.
     ssh       setup
     stats     Print wall time by activity, thinking pauses, slow calls, errors
               and repeated command shapes.
@@ -203,6 +206,27 @@ options:
   --stop         stop the server instead, giving the GPU back
   --check        report the state without starting anything
 ```
+## ixd repo
+```
+usage: ixd repo [-h] [--list] [name]
+
+Go to a repository in VS Code: focus the window on its main checkout, or open one.
+
+With no name, a searchable list opens in Omarchy's menu: Ixdar, ai-workspace, the other
+repositories of repos.json, then every other git checkout under REPO_HOME. Each row shows the
+branch and where the checkout is already open. ``ixd setup`` puts the list on SUPER+SHIFT+N.
+
+Only main checkouts are offered, never worktrees, and the branch is never switched. Away from
+Hyprland there is no list to pick from, so a name is needed.
+
+positional arguments:
+  name        the repository's folder name, in any case; omit it to pick from
+              the list
+
+options:
+  -h, --help  show this help message and exit
+  --list      print the repositories and open nothing
+```
 ## ixd review
 ```
 usage: ixd review [-h] [--no-editor] [--page-only] [--refresh] [ticket]
@@ -232,14 +256,16 @@ options:
 ## ixd setup
 ```
 usage: ixd setup [-h] [--repo-home REPO_HOME] [--dry-run] [--no-shell]
-                 [--no-tools] [--no-maven] [--no-blender]
-                 [--scene-host SCENE_HOST]
+                 [--no-tools] [--no-maven] [--no-blender] [--no-desktop]
+                 [--repo-key REPO_KEY] [--scene-host SCENE_HOST]
 
-Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix.
+Clone the repositories, install the commands and difftastic, record REPO_HOME, put Blender on PATH, install autofix, bind the repository key.
 
 Every step is idempotent, so rerunning after a partial failure is safe. REPO_HOME defaults to the
 directory holding this checkout, because the other repositories are its siblings. It is written to
 .claude/settings.local.json for Claude sessions and to the shell profile for terminals.
+
+On an Omarchy desktop ``--repo-key`` opens the ``ixd repo`` list, from ~/.config/hypr/ixd.lua.
 
 ``--scene-host user@machine`` runs only its own step: it records where Ixdar scene JVMs run in
 ~/.config/ixd/machine.json, and ``ixd wt new`` hands it to every new Ixdar worktree.
@@ -256,6 +282,10 @@ options:
   --no-maven            skip installing the autofix artifact into ~/.m2
   --no-blender          skip finding Blender, putting its folder on PATH and
                         recording BLENDER
+  --no-desktop          skip binding the repository key in Hyprland
+  --repo-key REPO_KEY   the Hyprland key that opens the repository list; setup
+                        prints what it replaces, and backs up hyprland.lua
+                        before adding the line that loads the binding
   --scene-host SCENE_HOST
                         ssh destination (or ``local`` to clear) that scenes
                         run on; checked with one ssh call, which also lists
@@ -350,10 +380,14 @@ positional arguments:
                     interrupted sync.
     done            Run every gate on a worktree's change and mark its ticket
                     REVIEW once all of them pass.
+    export          Pack the working state of every repository into a folder
+                    that ``ixd wt import`` unpacks elsewhere.
     gates           Run the deterministic review gates of ``wt done`` on a
                     worktree, without syncing, building or marking it.
     handoff         Save a dated handoff for wt status, or print the latest
                     one.
+    import          Recreate an ``ixd wt export`` folder's worktrees, changes
+                    and files on this machine.
     launch-add      Add one entry to the Ixdar worktree's .vscode/launch.json,
                     keeping the file's comments.
     launch-check    Run the ticket's launch entry once with the changed-method
