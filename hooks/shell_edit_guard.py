@@ -16,7 +16,10 @@ it SingleCallerHelperCheck, which the build leaves off. Writing to a tmp or scra
 through the shell stays allowed.
 """
 
+import ast
+import json
 import os
+from pathlib import Path
 import re
 import sys
 
@@ -83,7 +86,21 @@ GIT_WRITES = frozenset(
     "stash submodule switch symbolic-ref tag update-index update-ref".split()
 )
 GIT_VALUE_OPTIONS = {"-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
-WRAPPERS = {"env", "sudo", "time", "nice", "exec", "command", "uv", "uvx", "timeout", "start-process"}
+WRAPPERS = {
+    "env",
+    "sudo",
+    "time",
+    "nice",
+    "exec",
+    "command",
+    "uv",
+    "uvx",
+    "timeout",
+    "start-process",
+    "nohup",
+    "setsid",
+    "xargs",
+}
 WRAPPER_VALUES = {
     "--directory",
     "--project",
@@ -106,11 +123,61 @@ WRAPPER_VALUES = {
     "-c",
     "--chdir",
     "--unset",
+    "--max-procs",
+    "-k",
+    "--kill-after",
+    "--signal",
     "-workingdirectory",
 }
 CLI_NAMES = {"ixdar", "ixdar-cli", "ixdar_cli", "ixdar_automation_cli", "ixdar_automation_cli.ixdar_cli"}
 USER_ADVICE = "Use ixd wt for ticket changes. Only the user lands or archives work."
 HEADLESS_ADVICE = "Use ixdar-cli launch without --window, or ixdar-cli run-scene."
+SCENE_ADVICE = (
+    "From the linked Ixdar worktree use uv run ixdar-cli run-scene --scene <name> "
+    "and the existing ixdar-cli automation commands. Use the configured Mac scene host "
+    "and target your own scene PID. If a probe is missing, add tracked automation. "
+    "Do not start a local JVM or a scratch runner."
+)
+
+
+def scene_violation(cwd, tokens):
+    """Check the same checkout the CLI selects. A missing setting silently launches locally."""
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    from ixd.machine import configured_scene_host
+    from ixd.paths import WORKTREE_DIRS, repo_path
+    from ixd.worktree import SCENE_HOST_FILE, SCENE_HOST_MODULE, SCENE_HOST_PARENT
+
+    directory = Path(cwd)
+    for pos, token in enumerate(tokens):
+        if token == "--directory" and pos + 1 < len(tokens):
+            directory = directory / tokens[pos + 1]
+        elif token.startswith("--directory="):
+            directory = directory / token.split("=", 1)[1]
+    directory = directory.resolve()
+    base = repo_path("Ixdar").resolve()
+    for root in (directory, *directory.parents):
+        if root.parent in [base / folder for folder in WORKTREE_DIRS]:
+            break
+    else:
+        return (
+            "cannot verify the scene checkout. Use uv run --directory <absolute-worktree> ixdar-cli",
+            SCENE_ADVICE,
+        )
+    try:
+        host = configured_scene_host()
+        setting = json.loads((root / SCENE_HOST_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError, SystemExit):
+        return f"cannot read the scene host for {root.name}", SCENE_ADVICE
+    if not (
+        host
+        and isinstance(setting, dict)
+        and setting.get("host") == host
+        and setting.get("directory") == f"{SCENE_HOST_PARENT}/{root.name}"
+        and (root / SCENE_HOST_MODULE).is_file()
+        and (root / ".git").is_file()
+    ):
+        return f"{root.name} needs its own directory on the configured scene host", SCENE_ADVICE
+    return None
 
 
 def executable(token):
@@ -129,19 +196,41 @@ def skip_options(tokens, index, values):
     return index
 
 
-def denied_invocation(segment):
+def denied_invocation(segment, cwd):
     """Inspect executable positions only, so documentation searches and literal output stay readable."""
     # shlex consumes bare Windows path separators as escapes.
-    tokens = [token.lower() for token in tokenize(re.sub(r"\\(?=[\w.])", "/", segment))]
+    original = tokenize(re.sub(r"\\(?=[\w.])", "/", segment))
+    tokens = [token.lower() for token in original]
     index = 0
     while index < len(tokens):
         token = tokens[index]
         index += 1
-        if token in {"&", "(", "{", "=", "then", "do", "-filepath"} or re.match(r"^\$?\w+=", token):
+        if token in {
+            "&",
+            "(",
+            "{",
+            "=",
+            "then",
+            "do",
+            "if",
+            "else",
+            "elif",
+            "while",
+            "until",
+            "!",
+            "-filepath",
+        } or re.match(r"^\$?\w+=", token):
             continue
         if token.startswith("$") and tokens[index : index + 1] == ["="]:
             continue
-        program = executable(token.lstrip("&({"))
+        program = executable(token.lstrip("&({").rstrip(")}"))
+        if program in {"java", "javaw", "javac", "jshell"}:
+            return f"direct {program} launches are disabled", SCENE_ADVICE
+        if program in {"mvn", "mvnw", "mvnd"} and any(
+            re.search(r"^(?:exec|(?:[^:]+:)?exec-maven-plugin(?::[^:]+)?):(?:java|exec)\b", arg)
+            for arg in tokens[index:]
+        ):
+            return "Maven exec starts a separate JVM workload", SCENE_ADVICE
         if program == "start-process" and "-argumentlist" in tokens[index:]:
             start = tokens.index("-argumentlist", index) + 1
             # PowerShell accepts one argument string or a comma-separated array.
@@ -156,13 +245,13 @@ def denied_invocation(segment):
             continue
         if program in PYTHON_PROGRAMS:
             if tokens[index : index + 1] == ["-c"]:
-                return None
+                return python_launch(original[index + 1], cwd) if index + 1 < len(original) else None
             index = skip_options(tokens, index, set())
             continue
         if program in {"sh", "bash", "zsh", "powershell", "pwsh", "cmd"}:
             for position in range(index, len(tokens) - 1):
                 if tokens[position] in {"-c", "-lc", "/c", "-command"}:
-                    return denied_command(" ".join(tokens[position + 1 :]))
+                    return denied_command(" ".join(original[position + 1 :]), cwd)
             return None
         args = tokens[index:]
         paths = token.replace("\\", "/")
@@ -183,21 +272,57 @@ def denied_invocation(segment):
                 return "landing and archiving belong to the user", USER_ADVICE
         if program == "gh" and args[:1] == ["api"]:
             return "gh api is restricted", "Use the repository's supported read-only commands."
-        if program in CLI_NAMES or (token.startswith("$") and "launch" in args):
+        if program in CLI_NAMES or (token.startswith("$") and {"launch", "run-scene"}.intersection(args)):
             if any(arg.rstrip(")}").split("=")[0] == "--window" for arg in args):
                 return "Ixdar scenes must be headless", HEADLESS_ADVICE
+            if not {"--help", "-h", "--list-entries"}.intersection(args):
+                if args[:1] in (["mesh-viewer"], ["dsl-optimize"]):
+                    return "this command starts a local JVM", SCENE_ADVICE
+                if {"launch", "run-scene"}.intersection(args):
+                    return scene_violation(cwd, original[: index - 1])
         return None
     return None
 
 
-def denied_command(command):
+def python_launch(script, cwd):
+    """Check literal subprocess commands without treating arbitrary strings as launches."""
+    try:
+        tree = ast.parse(script)
+    except SyntaxError:
+        return None
+    for call in ast.walk(tree):
+        if not isinstance(call, ast.Call) or not call.args:
+            continue
+        name = getattr(call.func, "attr", None) or getattr(call.func, "id", None)
+        if name not in {"run", "Popen", "call", "check_call", "check_output", "system", "popen"}:
+            continue
+        arg = call.args[0]
+        if isinstance(arg, (ast.List, ast.Tuple)) and arg.elts:
+            arg = arg.elts[0]
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            violation = denied_command(arg.value, cwd)
+            if violation:
+                return violation
+    return None
+
+
+def denied_command(command, cwd):
     """Check each invocation separately, leaving quoted literals and here-document contents alone."""
     command = re.sub(r"[\\`]\r?\n", "", command)
+    for match in re.finditer(r"'[^']*'|\$\(([^()]+)\)|`([^`]+)`", command):
+        nested = match[1] or match[2]
+        if nested:
+            violation = denied_command(nested, cwd)
+            if violation:
+                return violation
     # A single & starts a command in PowerShell and separates commands in Bash.
     masked = strip_quoted_spans(command)
     separated = "".join(";" if masked[index] == "&" else char for index, char in enumerate(command))
     for segment in split_segments(separated):
-        violation = denied_invocation(segment)
+        words = tokenize(segment)
+        if len(words) == 2 and words[0] == "cd":
+            cwd = os.path.join(cwd, words[1])
+        violation = denied_invocation(segment, cwd)
         if violation:
             return violation
     return None
@@ -308,9 +433,19 @@ def script_path_literals(script):
 def find_violation(command, cwd):
     """Returns a reason and the advice to print, or None when the command may run."""
     stripped, bodies = strip_heredoc_bodies(command)
-    denied = denied_command(stripped)
+    denied = denied_command(stripped, cwd)
     if denied:
         return denied
+    for opening, body in bodies:
+        interpreter = executable(program_name(tokenize(opening)))
+        if interpreter in {"bash", "sh", "zsh"}:
+            denied = denied_command(body, cwd)
+            if denied:
+                return denied
+        elif interpreter in PYTHON_PROGRAMS:
+            denied = python_launch(body, cwd)
+            if denied:
+                return denied
 
     for match in re.finditer(
         r"""(?ix)(?:^|[;|\n&{])\s*(?:set-content|add-content|out-file|tee-object)\b"""

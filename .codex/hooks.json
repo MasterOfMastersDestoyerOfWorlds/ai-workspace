@@ -2,7 +2,7 @@
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "^(Bash|apply_patch)$",
+        "matcher": "^(Bash|exec_command|shell|shell_command|PowerShell|apply_patch)$",
         "hooks": [
           {"type": "command", "command": "uv run --cache-dir tmp/uv-hooks --no-sync python hooks/codex.py", "timeout": 60}
         ]
@@ -10,7 +10,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Bash|apply_patch)$",
+        "matcher": "^(Bash|exec_command|shell|shell_command|PowerShell|apply_patch)$",
         "hooks": [
           {"type": "command", "command": "uv run --cache-dir tmp/uv-hooks --no-sync python hooks/codex.py", "timeout": 120}
         ]

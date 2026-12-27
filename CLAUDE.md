@@ -180,6 +180,7 @@ nested `Ixdar/ixdar-tickets` submodule is dead; do not use it.
 
 - The user does not keep ticket numbers in their head. When talking to them, say what a ticket
   is about (the model, the bug, the feature) every time, with the id only as a label beside it.
+- Link each ticket ID in replies to its review page, e.g. `[DSL-199](http://localhost:8790/DSL-199.html)`.
 - Mutate tickets only through `uv run python generate_board.py create|update|mark`, never by
   hand-editing JSON. If the CLI lacks an option, extend the script first.
 - Every note the user gives about a ticket's work (a correction, a decision, a reference, a

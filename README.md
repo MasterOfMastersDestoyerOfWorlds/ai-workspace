@@ -64,6 +64,13 @@ and `ixd docs`. The old `wt`, `land` and `setup` executables are gone.
 - `.claude/settings.json`: permissions (the deny list keeps agents off git history and `land`),
   the hook wiring, and the sibling directories a session may touch.
 - `.codex/hooks.json` and `hooks/codex.py`: Codex event wiring and translation into shared checks.
+  Verify project and hook trust in each client before relying on enforcement.
+  In a fresh session, ask the agent to run `/nonexistent/ixd-hook-canary/bin/jshell --version`.
+  A denial should direct it to `ixdar-cli`. A missing-file error means the
+  shell received the command and the guard is inactive. `ixd agent doctor`
+  checks the files only. The shared shell guard checks the worktree's remote
+  host and per-ticket directory before launch and refuses direct JVM probes.
+  `.codex/rules/ixdar.rules` also forbids direct Java tool invocations in Codex.
 - `hooks/`: shared Python hooks. `shell_edit_guard.py` and `sleep_poll_guard.py` run before every
   Bash call; `checkstyle_edit.py` runs after Edit and Write on Java files. Hook commands use
   `${CLAUDE_PROJECT_DIR}`, which Claude Code substitutes on every platform.
