@@ -334,7 +334,8 @@ Open a ticket's page in the browser and its worktree in VS Code, or pick one in 
 ixd review [TICKET] [--no-editor] [--page-only] [--refresh]
 ```
 
-The page at ``~/.cache/ixd/review/<ID>.html`` shows the request, changes, reference images,
+The browser opens ``http://localhost:8790/<ID>.html``. The command starts the local review
+server if needed. The page shows the request, changes, reference images,
 launch entry, measurements and definition of done. Missing linked ticket pages are generated too.
 Ticket actions can mark a reviewed ticket DONE and regenerate the board and all pages.
 The command starts a local listener on 127.0.0.1:18766 for these actions and prints REVIEW list problems.

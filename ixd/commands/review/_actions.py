@@ -1,4 +1,4 @@
-"""Local POST actions for file-based ticket pages. Never serve the ticket store over HTTP."""
+"""POST actions for ticket pages on this machine. Never serve the ticket store over HTTP."""
 
 import hashlib
 import hmac
@@ -10,12 +10,12 @@ import subprocess
 import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
-from ... import worktree
+from ... import paths, review_server, worktree
 from . import _store
 
 HOST = "127.0.0.1"
 PORT = 18766
-ORIGINS = {"null", "http://localhost:8766", "http://127.0.0.1:8766"}
+ORIGINS = {"null", review_server.ORIGIN, "http://localhost:8766", "http://127.0.0.1:8766"}
 TICKET = r"[A-Z][A-Z0-9-]*-[0-9]+"
 
 
@@ -162,13 +162,7 @@ def ensure_running():
             return
     except OSError:
         pass
-    subprocess.Popen(
-        [sys.executable, "-m", __name__],
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
-        start_new_session=True,
-    )
+    review_server.detached([sys.executable, "-m", __name__], paths.WORKSPACE_ROOT)
 
 
 if __name__ == "__main__":

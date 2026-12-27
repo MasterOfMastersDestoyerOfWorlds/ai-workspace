@@ -44,7 +44,9 @@ class Handler(BaseHTTPRequestHandler):
         """Serves a page or a file."""
         path = unquote(self.path.split("?", 1)[0])
         if path.startswith(FILE_PREFIX):
-            target = Path(path[len(FILE_PREFIX) :]).resolve()
+            # The URL rewrite consumes the root slash of a POSIX file URI.
+            filename = path[len(FILE_PREFIX) :]
+            target = Path(filename if os.name == "nt" else "/" + filename).resolve()
             if not any(target.is_relative_to(root) for root in allowed_roots(self.review)):
                 self.send(403, b"outside the served folders")
             elif not target.is_file():

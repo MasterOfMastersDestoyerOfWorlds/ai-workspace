@@ -20,8 +20,6 @@ error the hook prints nothing and the original text shows.
 import json
 import os
 import re
-import socket
-import subprocess
 import sys
 import tempfile
 import time
@@ -31,16 +29,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from hook_common import read_event  # noqa: E402
-from ixd import paths  # noqa: E402
+from ixd import paths, review_server  # noqa: E402
 
 TICKET_ID = re.compile(r"(?<![\w/\\.\-:@#])([A-Za-z]{2,12}-\d{1,5})(?![\w/\\\-]|\.\w)")
 # Spans left untouched: code spans, markdown links, autolinks and bare URLs.
 PROTECTED = re.compile(
     r"(`+)(?:(?!\1).)+?\1|\[[^\]\n]*\]\([^)\n]*\)|\[[^\]\n]*\]\[[^\]\n]*\]|<[^>\n]+>|\b\w+://\S+"
 )
-SERVER_PORT = 8790
 # A review-page link already in the text, whose id still needs its page regenerated and the server up.
-OWN_PAGE_LINK = re.compile(rf"localhost:{SERVER_PORT}/([A-Za-z]{{2,12}}-\d{{1,5}})\.html")
+OWN_PAGE_LINK = re.compile(rf"localhost:{review_server.PORT}/([A-Za-z]{{2,12}}-\d{{1,5}})\.html")
 FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
 # A page whose regeneration started less than this many seconds ago is not started again.
 REGENERATION_GRACE = 60
@@ -83,47 +80,8 @@ def regenerate(ticket_id):
     if marker.exists() and time.time() - marker.stat().st_mtime < REGENERATION_GRACE:
         return
     marker.write_text("")
-    detached([sys.executable, "-m", "ixd.cli", "review", ticket_id, "--page-only"], paths.WORKSPACE_ROOT)
-
-
-def detached(command, cwd):
-    """Starts a command with no window, outside this hook's process group and, where allowed, job."""
-    options = {
-        "cwd": str(cwd),
-        "stdin": subprocess.DEVNULL,
-        "stdout": subprocess.DEVNULL,
-        "stderr": subprocess.DEVNULL,
-        "close_fds": True,
-    }
-    if os.name != "nt":
-        subprocess.Popen(command, start_new_session=True, **options)
-        return
-    # CREATE_NO_WINDOW gives the child a hidden console its own children inherit. DETACHED_PROCESS
-    # left it with none, so the venv launcher's real python opened a Windows Terminal window that
-    # took the user's keyboard focus (2026-12-12).
-    flags = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
-    try:
-        subprocess.Popen(command, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **options)
-    except OSError:
-        subprocess.Popen(command, creationflags=flags, **options)
-
-
-def ensure_server():
-    """Starts the static server for the review pages unless something already answers on its port.
-
-    The desktop app opens ``file://`` links in its own pane, in code view; an ``http://localhost``
-    link opens in the browser (the user, 2026-12-12: "it defaults to code view").
-    """
-    try:
-        with socket.create_connection(("127.0.0.1", SERVER_PORT), timeout=0.2):
-            return
-    except OSError:
-        pass
-    folder = page_path("X").parent
-    folder.mkdir(parents=True, exist_ok=True)
-    detached(
-        [sys.executable, str(Path(__file__).with_name("review_server.py")), str(SERVER_PORT), str(folder)],
-        folder,
+    review_server.detached(
+        [sys.executable, "-m", "ixd.cli", "review", ticket_id, "--page-only"], paths.WORKSPACE_ROOT
     )
 
 
@@ -137,8 +95,7 @@ def link_for(ticket_id, cache):
             page = page_path(key)
             if not page.exists() or page.stat().st_mtime < newest_input(key, source):
                 regenerate(key)
-            ensure_server()
-            link = f"http://localhost:{SERVER_PORT}/{key}.html"
+            link = review_server.page_url(page)
         cache[key] = link
     return cache[key]
 

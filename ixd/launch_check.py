@@ -475,7 +475,7 @@ def ticket_entry(ticket_id):
     """The worktree and launch entry the review page's "Open in Ixdar" runs, or None.
 
     The first entry named ``<ID>: ...`` in the ticket's worktrees of every repository, Ixdar's
-    first, the order the film site's server (cromwell_movie ``tools/film_models.py``) reads them in.
+    first.
 
     :param ticket_id: the ticket id
     :return: (worktree, launch configuration)

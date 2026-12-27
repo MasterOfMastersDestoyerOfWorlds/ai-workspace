@@ -576,7 +576,20 @@ def mark_review(branch, path):
     record = path / "tmp" / f"{branch}-done.json"
     record.parent.mkdir(parents=True, exist_ok=True)
     record.write_text(json.dumps({"diff": diff_digest(path), "time": time.time()}), encoding="utf-8")
-    store_review_checks(branch, lambda: review_command.refresh_ticket(branch, "ixd wt done"), "page checks")
+    try:
+        ticket_id = mark_if_ready(branch, path)
+    finally:
+        # Read the resulting status, including when another worktree still needs to pass.
+        store_review_checks(
+            branch, lambda: review_command.refresh_ticket(branch, "ixd wt done"), "page checks"
+        )
+    if ticket_id:
+        store_review_checks(branch, lambda: review_command.refresh_list("ixd wt done"), "REVIEW list check")
+        print(f"{ticket_id} is REVIEW; the user reviews the diff and runs `ixd land {branch}`")
+
+
+def mark_if_ready(branch, path):
+    """Return the ticket ID after all worktrees pass and the board records REVIEW."""
     pending = []
     for other in worktree.ticket_worktrees(branch):
         if other == path:
@@ -603,8 +616,7 @@ def mark_review(branch, path):
         ["uv", "run", "python", "generate_board.py", "mark", "review", ticket["id"]],
         worktree.TICKET_REPO,
     )
-    store_review_checks(branch, lambda: review_command.refresh_list("ixd wt done"), "REVIEW list check")
-    print(f"{ticket['id']} is REVIEW; the user reviews the diff and runs `ixd land {branch}`")
+    return ticket["id"]
 
 
 def store_review_checks(branch, write, what):

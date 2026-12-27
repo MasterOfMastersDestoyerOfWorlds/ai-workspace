@@ -9,7 +9,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from ... import compare, editor, worktree
+from ... import compare, editor, review_server, worktree
 from ... import review_integrity as integrity
 from . import _desktop as desktop
 from . import _actions as actions
@@ -297,25 +297,25 @@ def refresh_all():
     print_review_list()
 
 
-def arrange(page, path):
+def arrange(url, path):
     """On Hyprland, put the page and the VS Code window on two adjacent free workspaces.
 
     The page goes on the first workspace right of every one in use and VS Code on the next, and
     the view switches to the page. A VS Code window already showing the worktree is moved there
     rather than duplicated, and the workspace it leaves does not count as in use.
 
-    :param page: the page file
+    :param url: the served review page
     :param path: the worktree to show in VS Code, or None for the page alone
     """
     existing = desktop.editor_window(path, editor.shows_folder) if path else None
     page_workspace, editor_workspace = desktop.free_pair(ignore={existing} if existing else ())
-    placed = desktop.open_page(page.as_uri(), page_workspace)
+    placed = desktop.open_page(url, page_workspace)
     if placed == "placed":
         print(f"== page: on workspace {page_workspace}")
     elif placed == "stayed":
         print(f"== page: opened, but its window would not move to workspace {page_workspace}")
     else:
-        webbrowser.open(page.as_uri())
+        webbrowser.open(url)
         print("== page: opened in the browser (no new window appeared to move)")
     if path is not None:
         outcome = desktop.open_editor(path, editor_workspace, existing, editor.run_code)
@@ -335,7 +335,8 @@ def review(
 ) -> int:
     """Open a ticket's page in the browser and its worktree in VS Code, or pick one in REVIEW.
 
-    The page at ``~/.cache/ixd/review/<ID>.html`` shows the request, changes, reference images,
+    The browser opens ``http://localhost:8790/<ID>.html``. The command starts the local review
+    server if needed. The page shows the request, changes, reference images,
     launch entry, measurements and definition of done. Missing linked ticket pages are generated too.
     Ticket actions can mark a reviewed ticket DONE and regenerate the board and all pages.
     The command starts a local listener on 127.0.0.1:18766 for these actions and prints REVIEW list problems.
@@ -369,7 +370,11 @@ def review(
         )
     record = store.read_record(ticket_id)
     page = write_page(ticket_id, data, ticket_path, path, record)
-    print(f"== page: {page}")
+    try:
+        url = None if page_only else review_server.page_url(page)
+    except OSError as error:
+        raise SystemExit(f"Cannot open the review page: {error}") from error
+    print(f"== page: {url or page}")
     if path is not None:
         if record is None:
             print(
@@ -385,9 +390,9 @@ def review(
     if path is None:
         print(f"== VS Code: {ticket_id} has no worktree")
     if desktop.available():
-        arrange(page, None if no_editor else path)
+        arrange(url, None if no_editor else path)
     else:
-        webbrowser.open(page.as_uri())
+        webbrowser.open(url)
         if path is not None and not no_editor:
             focus_editor(path)
     if not no_editor:

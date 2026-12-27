@@ -1,8 +1,7 @@
 """One ticket rendered as a self-contained HTML page, for `ixd review`.
 
-The page is written to a cache file and opened from ``file://``, so it needs no server: styles are
-inline, screenshots are ``file://`` images, and the VS Code buttons are ``vscode://file`` links,
-which VS Code registers as a URL scheme when it is installed.
+The review server reads the cached HTML and serves local screenshots over HTTP.
+Relative ticket links also work when opening the cache file directly.
 
 It answers, before any diff is opened, why the change exists (the ticket's ``review-summary``),
 what it changes (classes and public signatures, from the worktree diff), which edits repeat (the
@@ -182,7 +181,7 @@ def linked_ticket(ticket_id):
     page = page_path(ticket_id)
     if not other:
         return f"<strong>{e(ticket_id.upper())}</strong> (ticket missing)"
-    return f'<a data-ticket="{e(ticket_id.upper())}" href="{e(page.as_uri())}"><strong>{e(ticket_id.upper())}</strong></a>{suffix}{badge}'
+    return f'<a data-ticket="{e(ticket_id.upper())}" href="{e(page.name)}"><strong>{e(ticket_id.upper())}</strong></a>{suffix}{badge}'
 
 
 def section(title, body, css=""):
@@ -747,7 +746,7 @@ def diff_sections(ticket_id, worktree_path, record):
 
 
 def launch_button(ticket_id):
-    """Launch the reviewed scene directly on Windows. Other platforms use the film site."""
+    """Launch the reviewed scene through the local desktop handler."""
     found = launch_check.ticket_entry(ticket_id)
     if not found:
         return ""
@@ -756,28 +755,13 @@ def launch_button(ticket_id):
     launchable, _, checked = launch_check.entry_state(worktree, entry, ticket_id)
     if not launchable:
         return f'<p class="muted">No Open in Ixdar: the launch entry {e(name)} in {e(str(worktree))} is {e(checked)}.</p>'
-    if os.name == "nt":
-        try:
-            href = _launch.link(ticket_id, worktree, entry)
-        except (OSError, ValueError) as error:
-            return f'<p class="muted">Cannot register the local Ixdar launcher: {e(error)}</p>'
-        return (
-            f'<a class="button" href="{e(href)}" title="{e(name)}">Open in Ixdar: {e(name)}</a>'
-            f'<span class="muted">{e(checked)}</span>'
-        )
-    url = f"{FILM_SERVER}/api/ixdar/{ticket_id.lower()}/open"
-    script = (
-        "async function openInIxdar(b){const out=document.getElementById('launch-out');b.disabled=true;"
-        "out.textContent='launching (the first launch builds Ixdar, which can take minutes)...';"
-        f"try{{const r=await fetch({json.dumps(url)},{{method:'POST'}});const j=await r.json();"
-        "out.textContent=j.message||JSON.stringify(j);}catch(err){out.textContent="
-        f"'the film site server did not answer at {FILM_SERVER} (start it with tools/launch_site.py): '+err;}}"
-        "b.disabled=false;}"
-    )
+    try:
+        href = _launch.link(ticket_id, worktree, entry)
+    except (OSError, ValueError) as error:
+        return f'<p class="muted">Cannot register the local Ixdar launcher: {e(error)}</p>'
     return (
-        f'<button class="button" onclick="openInIxdar(this)" title="{e(name)}">Open in Ixdar: {e(name)}</button>'
+        f'<a class="button" href="{e(href)}" title="{e(name)}">Open in Ixdar: {e(name)}</a>'
         f'<span class="muted">{e(checked)}</span>'
-        f'<pre id="launch-out" class="muted"></pre><script>{script}</script>'
     )
 
 
