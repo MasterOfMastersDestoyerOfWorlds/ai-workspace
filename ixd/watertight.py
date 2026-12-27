@@ -67,6 +67,7 @@ import shutil
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -436,7 +437,7 @@ def json_of(text):
         return {}
 
 
-def cli(checkout, *arguments, timeout=OUTPUT_TIMEOUT_SECONDS, heap_gib=None):
+def cli(checkout, *arguments, session, timeout=OUTPUT_TIMEOUT_SECONDS, heap_gib=None):
     """Run one ``ixdar-cli`` command in a checkout and read its JSON answer.
 
     :param checkout: the Ixdar checkout whose scene answers
@@ -446,9 +447,9 @@ def cli(checkout, *arguments, timeout=OUTPUT_TIMEOUT_SECONDS, heap_gib=None):
         None for the JVM's default (a quarter of the machine's memory)
     :return: (parsed JSON or {}, the command's combined output)
     """
-    environment = None
+    environment = dict(os.environ, IXDAR_VERIFICATION=session)
+    environment.pop("VIRTUAL_ENV", None)
     if heap_gib:
-        environment = dict(os.environ)
         environment["JAVA_TOOL_OPTIONS"] = (
             f"{environment.get('JAVA_TOOL_OPTIONS', '')} -Xmx{heap_gib}g".strip()
         )
@@ -466,24 +467,22 @@ def cli(checkout, *arguments, timeout=OUTPUT_TIMEOUT_SECONDS, heap_gib=None):
     return json_of(result.stdout), text
 
 
-def live_scenes(checkout):
-    """The scenes ixdar-cli started in a checkout that are still running.
-
-    :param checkout: an Ixdar checkout
-    :return: ``pid=<n> scene=<id>`` strings
-    """
-    alive = []
+def verification_records(checkout, session):
+    """Only records published by this invocation, including a scene still starting."""
     for record in (checkout / "tmp" / "automation").glob("*.json"):
         try:
             data = json.loads(record.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        listing = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {data.get('pid')}"], capture_output=True, text=True
-        )
-        if str(data.get("pid")) in listing.stdout:
-            alive.append(f"pid={data.get('pid')} scene={data.get('scene')}")
-    return alive
+        if data.get("launcher") == "ixdar-cli:" + session:
+            yield data
+
+
+def stop_verification(checkout, session):
+    if any(verification_records(checkout, session)):
+        data, text = cli(checkout, "stop-scene", "--all", session=session, timeout=180)
+        if not data.get("ok"):
+            raise SystemExit(f"Could not stop verification in {checkout}: {text[-1000:]}")
 
 
 def slot_path():
@@ -516,9 +515,8 @@ def scene_checkout(path, branch):
 def ixdar_cli_project(path, branch):
     """The Ixdar project whose ``ixdar-cli`` runs a launch entry of a worktree that is not Ixdar's.
 
-    The CLI reads the entry from the working directory's launch.json and builds the Ixdar
-    worktree of the same name when there is one, so master's CLI (the main checkout's) is used for
-    that; with none it builds its own checkout, so the master slot is used, held under its lock.
+    The CLI reads the entry from the working directory's launch.json. Use the same
+    checkout for its session registry, CLI and build.
 
     :param path: a film worktree
     :param branch: its branch
@@ -526,11 +524,9 @@ def ixdar_cli_project(path, branch):
         scene runs in and writes its ``tmp/logs`` to)
     """
     checkout, owned = scene_checkout(path, branch)
-    if not owned:
-        yield worktree.CODE_ROOT / "Ixdar", checkout
-        return
     with perf.BaselineLock(checkout):
-        prepare_slot()
+        if owned:
+            prepare_slot()
         yield checkout, checkout
 
 
@@ -551,18 +547,21 @@ class Scene:
 
     def __init__(self, checkout, owned, heap_gib=None, timeout=OUTPUT_TIMEOUT_SECONDS):
         self.checkout = checkout
-        self.owned = owned
+        self.session = uuid.uuid4().hex
+        self.log = None
         self.heap_gib = heap_gib
         self.timeout = timeout
         self.built = 0
 
     def alive(self):
         """Whether the scene's process still runs."""
-        return bool(live_scenes(self.checkout))
+        return any(
+            perf.process_alive(record["pid"]) for record in verification_records(self.checkout, self.session)
+        )
 
     def cause(self):
         """The line of the scene's log that says why it stopped (an ``OutOfMemoryError``), or ""."""
-        log = self.checkout / "tmp" / "logs" / f"latest-{SCENE}.log"
+        log = self.log or self.checkout / "tmp" / "logs" / f"latest-{SCENE}.log"
         try:
             lines = log.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
@@ -579,34 +578,44 @@ class Scene:
         raise SceneDied(finding, cause)
 
     def __enter__(self):
-        running = live_scenes(self.checkout)
-        if running and self.owned:
-            print(f"== watertight: stopping the leftover scene in {self.checkout.name}: {', '.join(running)}")
-            cli(self.checkout, "shutdown", timeout=120)
-        elif running:
-            raise SystemExit(
-                f"{self.checkout} already has a live scene ({', '.join(running)}); the watertight check "
-                f"needs the checkout's one scene. Stop it with `uv run ixdar-cli shutdown` there and run again."
-            )
         heap = f", heap {self.heap_gib} GiB" if self.heap_gib else ""
         print(
             f"== watertight: starting the {SCENE} scene in {self.checkout} (builds when the code moved{heap})"
         )
-        data, text = cli(
-            self.checkout,
-            "run-scene",
-            "--scene",
-            SCENE,
-            "--keep-alive",
-            timeout=SCENE_START_SECONDS,
-            heap_gib=self.heap_gib,
+        support = subprocess.run(
+            worktree.resolved(["uv", "run", "ixdar-cli", "stop-scene", "--help"]),
+            cwd=self.checkout,
+            capture_output=True,
+            timeout=60,
         )
-        if data.get("ok") is False or "error" in data:
-            raise SystemExit(f"the {SCENE} scene did not start in {self.checkout}:\n{text[-2000:]}")
+        if support.returncode:
+            raise SystemExit(
+                "Update the Ixdar checkout to support isolated verification before checking DSL files."
+            )
+        try:
+            data, text = cli(
+                self.checkout,
+                "run-scene",
+                "--scene",
+                SCENE,
+                "--keep-alive",
+                session=self.session,
+                timeout=SCENE_START_SECONDS,
+                heap_gib=self.heap_gib,
+            )
+            if data.get("log"):
+                self.log = Path(data["log"])
+            if not data.get("ok") or not any(verification_records(self.checkout, self.session)):
+                raise SystemExit(
+                    f"the {SCENE} verification scene did not start in {self.checkout}:\n{text[-2000:]}"
+                )
+        except BaseException:
+            self.__exit__()
+            raise
         return self
 
     def __exit__(self, *_):
-        cli(self.checkout, "shutdown", timeout=180)
+        stop_verification(self.checkout, self.session)
 
     def count(self, file, output):
         """Build one output of one DSL file and count its edges with ``mesh-topology``.
@@ -618,9 +627,9 @@ class Scene:
         finding = Finding(file, output, "failed")
         arguments = ["mesh-dsl", "--name", str(file), "--node", output.node]
         try:
-            loaded, text = cli(self.checkout, *arguments, timeout=self.timeout)
+            loaded, text = cli(self.checkout, *arguments, session=self.session, timeout=self.timeout)
         except subprocess.TimeoutExpired:
-            cli(self.checkout, "shutdown", timeout=180)
+            stop_verification(self.checkout, self.session)
             finding.detail = f"timed out after {self.timeout}s building it; the scene was stopped"
             raise SceneLost(finding)
         if not loaded.get("ok"):
@@ -634,9 +643,9 @@ class Scene:
             finding.status, finding.detail = "empty", "the output has no faces (a curve or point set)"
             return finding
         try:
-            report, text = topology(self.checkout)
+            report, text = topology(self.checkout, self.session)
         except subprocess.TimeoutExpired:
-            cli(self.checkout, "shutdown", timeout=180)
+            stop_verification(self.checkout, self.session)
             finding.detail = f"mesh-topology took over {OUTPUT_TIMEOUT_SECONDS}s; the scene was stopped"
             raise SceneLost(finding)
         counts = topology_counts(report)
@@ -687,9 +696,9 @@ class Scene:
             arguments += ["--mirror-lines", line]
         started = time.time()
         try:
-            answer, text = cli(self.checkout, *arguments, timeout=self.timeout)
+            answer, text = cli(self.checkout, *arguments, session=self.session, timeout=self.timeout)
         except subprocess.TimeoutExpired:
-            cli(self.checkout, "shutdown", timeout=180)
+            stop_verification(self.checkout, self.session)
             finding.winding = {"error": f"mesh-dsl-winding took over {self.timeout}s"}
             raise SceneLost(finding)
         if not answer.get("ok"):
@@ -708,7 +717,7 @@ TOPOLOGY_CALL = (
 )
 
 
-def topology(checkout):
+def topology(checkout, session):
     """The shown mesh's ``mesh-topology`` report, waiting as long as the count takes.
 
     ``ixdar-cli mesh-topology`` is this route (``POST /mesh/topology``, the one counter). The route
@@ -728,6 +737,7 @@ def topology(checkout):
         text=True,
         encoding="utf-8",
         errors="replace",
+        env=dict(os.environ, IXDAR_VERIFICATION=session),
         timeout=OUTPUT_TIMEOUT_SECONDS + 60,
     )
     return json_of(result.stdout), result.stdout + result.stderr

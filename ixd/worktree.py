@@ -1017,7 +1017,7 @@ def stop_scenes(worktree):
     """Stop the worktree's scenes, local or remote, and delete its folder on the scene host.
 
     Run before the worktree goes, so nothing it started is left running on either machine:
-    ``ixdar-cli shutdown`` when the worktree has scene records, then one ssh that removes
+    ``ixdar-cli stop-scene --all`` when the worktree has scene records, then one ssh that removes
     ``~/ixd-scenes/<name>`` on the host ``tmp/scene-host.json`` names. An unreachable host is
     reported and does not stop the removal.
 
@@ -1026,7 +1026,7 @@ def stop_scenes(worktree):
     records = worktree / SCENE_RECORDS
     if records.is_dir() and any(records.glob("*.json")):
         result = subprocess.run(
-            resolved(["uv", "run", "ixdar-cli", "shutdown"]),
+            resolved(["uv", "run", "ixdar-cli", "stop-scene", "--all"]),
             cwd=str(worktree),
             capture_output=True,
             text=True,
@@ -1193,6 +1193,11 @@ def brief_text(worktree, branch, main_branch):
         lines += [
             f"build:    cd {worktree} && mvn -q compile   (tests: mvn test; never -pl, it resolves modules from ~/.m2)",
             f"scene:    cd {worktree} && uv run ixdar-cli run-scene --scene <id> --screenshot tmp/{branch}.png",
+            "          Add --keep-alive for a persistent viewer. The CLI handles the configured host and transfers.",
+            "          After DSL or shader edits, use screenshot or multiview to refresh. Leave viewers open for",
+            "          ixd wt done, which verifies in a separate session. Report host errors without a local fallback.",
+            "          Use stop-scene for the sole CLI viewer, stop-scene <PID> to select one, or stop-scene --all",
+            "          only when you intend to stop every CLI viewer in the checkout.",
         ]
     lines += [
         f'tickets:  cd {TICKET_REPO} && uv run python generate_board.py update {ticket_id} --add-changes "..."',

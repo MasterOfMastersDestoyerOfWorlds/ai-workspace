@@ -25,9 +25,11 @@ import os
 import re
 import subprocess
 import time
+import uuid
+from contextlib import nullcontext
 from pathlib import Path
 
-from . import film_contract, reuse, worktree
+from . import film_contract, perf, reuse, watertight, worktree
 
 JAVA_SOURCE = re.compile(r"^(?P<module>(?:.+/)?)src/main/java/(?P<source>.+\.java)$")
 ACCEPTED = re.compile(r"launch does not run\s+(?P<name>[\w.$<>]+)\s*:\s*(?P<reason>\S.*)", re.IGNORECASE)
@@ -385,15 +387,23 @@ def check(path, branch, entry, ticket, base, places, project=None):
         command += ["--probe-changes", str(request)]
     started = time.time()
     print(f"== launch run: {' '.join(command)}", flush=True)
-    result = subprocess.run(
-        worktree.resolved(command),
-        cwd=path,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        env={key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"},
-    )
+    with perf.BaselineLock(path) if project is None else nullcontext():
+        session = uuid.uuid4().hex
+        try:
+            result = subprocess.run(
+                worktree.resolved(command),
+                cwd=path,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                env={
+                    **{key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"},
+                    "IXDAR_VERIFICATION": session,
+                },
+            )
+        finally:
+            watertight.stop_verification(project or path, session)
     seconds = time.time() - started
     payload = launch_payload(result.stdout)
     lines = [f"entry: {entry.get('name')} (scene {entry.get('args')}); launch run {seconds:.1f} s"]

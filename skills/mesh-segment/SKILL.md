@@ -165,8 +165,8 @@ These are not written by the scene; know them to read other DSLs and to propose 
 ## Rules for both roles
 
 - A scene on a large scan takes several GB. Run at most one scene JVM at a time yourself, only
-  while you need it; never run `mvn test` while a scene is up; shut every scene down with
-  `ixdar-cli shutdown` (or `--pid`) and confirm it is gone before you hand back. The segmenter and
+  while you need it; never run `mvn test` while a scene is up; stop your scene with
+  `ixdar-cli stop-scene <PID>` and confirm it is gone before you hand back. The segmenter and
   the judge take turns: the judge starts its scene only after the segmenter has shut its own down.
 - Drive the scene only through `ixdar-cli`: `tools`, `control --action <id>`, `key`, `click`
   (window pixels; `--mods shift` adds to a selection), `hover`, `words`, `ui-state`, `pick`,
