@@ -525,8 +525,8 @@ Run every gate on a worktree's change and mark its ticket REVIEW once all of the
 ixd wt done [WORKTREE_NAME] [--fresh-baseline]
 ```
 
-Before sync and after generation, reject images, Blender files and backups, Blender scripts
-and Python geometry helpers in all linked proposals. Keep review evidence under ignored tmp/.
+Reject Blender files, scripts, Python geometry helpers and images except Ixdar's generated
+keyglyphs.png with its matching keyglyphs.json. Keep review evidence under ignored tmp/.
 Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
 Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
 Then build, check the generated docs and web bundle, run the ticket's
@@ -573,7 +573,9 @@ Run the deterministic review gates of ``wt done`` on a worktree, without syncing
 ixd wt gates [WORKTREE_NAME] [--skip-build]
 ```
 
-Check all linked proposals for Blender files, scripts and images, then the ``expect:``
+Check all linked proposals for Blender files, scripts and images. Allow only Ixdar's
+generated keyglyphs.png with its matching keyglyphs.json through the image check.
+Then check the ``expect:``
 acceptance sheet against each output's ``mesh-topology``, the film part contract (``part.json``,
 ``tmp/<part>/preview.png`` newer than ``source.glb``, Trellis evidence, ``SOURCES.md``, a launch
 entry), the reference comparison, no render in a main checkout, and the film site's models row.

@@ -10,7 +10,9 @@ from ...registry import CliOption, cli_command
 def gates(worktree_name: Annotated[str, CliOption(positional=True)] = "", skip_build: bool = False) -> int:
     """Run the deterministic review gates of ``wt done`` on a worktree, without syncing, building or marking it.
 
-    Check all linked proposals for Blender files, scripts and images, then the ``expect:``
+    Check all linked proposals for Blender files, scripts and images. Allow only Ixdar's
+    generated keyglyphs.png with its matching keyglyphs.json through the image check.
+    Then check the ``expect:``
     acceptance sheet against each output's ``mesh-topology``, the film part contract (``part.json``,
     ``tmp/<part>/preview.png`` newer than ``source.glb``, Trellis evidence, ``SOURCES.md``, a launch
     entry), the reference comparison, no render in a main checkout, and the film site's models row.

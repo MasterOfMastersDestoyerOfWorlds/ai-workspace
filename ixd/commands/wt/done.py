@@ -42,8 +42,8 @@ def done(
 ) -> int:
     """Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
-    Before sync and after generation, reject images, Blender files and backups, Blender scripts
-    and Python geometry helpers in all linked proposals. Keep review evidence under ignored tmp/.
+    Reject Blender files, scripts, Python geometry helpers and images except Ixdar's generated
+    keyglyphs.png with its matching keyglyphs.json. Keep review evidence under ignored tmp/.
     Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
     Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
     Then build, check the generated docs and web bundle, run the ticket's
