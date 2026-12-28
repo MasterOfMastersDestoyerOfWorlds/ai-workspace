@@ -17,6 +17,9 @@ def launch_add(
     property: Annotated[list[str], CliOption(multiple=True)] = (),
     name: str = "",
     heap: str = "4g",
+    key: str = "",
+    tool: str = "",
+    method: str = "",
 ) -> int:
     """Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments.
 
@@ -29,6 +32,9 @@ def launch_add(
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param property: JVM system property written as -DKEY=VALUE, repeatable
     :param name: entry name, defaulting to "TICKET: scene"
+    :param key: shortcut to send after the scene opens, for example CTRL+P
+    :param tool: expected active tool after that key, for example mesh-review
+    :param method: changed feature method the key must newly enter, for example ixdar.tools.review.MeshReview.start
     :param heap: maximum JVM heap written as -Xmx<heap>: 4g (the default) or 8g, the only sizes allowed
     """
     path, branch, _ = worktree.resolve_worktree(worktree_name)
@@ -60,7 +66,7 @@ def launch_add(
     if reads_model and not models:
         print(
             f"warning: scene {scene} ({scene_class}) shows its default model when no ixdar.model is given; "
-            f"`ixd wt done` passes such an entry only when its run executes every method the change edits"
+            "choose a compatible model explicitly when the change depends on one"
         )
     entry_name = name or f"{branch.upper()}: {scene}"
     launch_file = path / ".vscode" / "launch.json"
@@ -72,9 +78,11 @@ def launch_add(
     for entry in worktree.launch_entries(path):
         if str(entry.get("name")) == entry_name:
             raise SystemExit(f"{launch_file} already has an entry named {entry_name!r}; nothing written")
-    updated = worktree.insert_launch_entry(
-        text, worktree.launch_entry(path, entry_name, scene, list(property), heap)
-    )
+    configuration = worktree.launch_entry(path, entry_name, scene, list(property), heap)
+    if key or tool or method:
+        configuration["ixdInteraction"] = {"key": key, "tool": tool, "method": method}
+        launch_check.interaction_for(configuration)
+    updated = worktree.insert_launch_entry(text, configuration)
     try:
         worktree.parse_jsonc(updated)
     except ValueError as error:

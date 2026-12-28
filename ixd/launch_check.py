@@ -9,7 +9,9 @@ ignores ``-Dixdar.model``. This gate decides from the run itself, deterministica
   call at each entry) and each must be entered by the launch run, or be named by a definition of
   done line ``Launch does not run <Class.method>: <reason>`` (``<Class>`` alone covers the class).
   Code under ``ixdar/automation/`` (the routes ixdar-cli drives) is excused by itself; the engine
-  code a route calls is not.
+  code a route calls is not. For entries declaring ixdInteraction, a keyboard shortcut must
+  activate the named tool and newly enter the specified changed method. Remaining methods
+  stay visible in the report without requiring interaction coverage at startup.
 * A diff with no changed method (DSL, assets) must have the entry open a ``.dsl`` the change adds
   or edits, in any of the ticket's worktrees, or one importing such a file.
 * An entry that sets ``-Dixdar.model`` must run a scene that loads it: the scene's ``health``
@@ -42,7 +44,7 @@ MODEL_SCENE = "ModelScene"
 # Routes and the rest of Ixdar's automation package run only when ixdar-cli calls them.
 AUTOMATION_PACKAGE = "ixdar/automation/"
 DSL_ROOT = "src/main/resources/dsl"
-ENTRY_KEYS = ("name", "args", "vmArgs", "cwd")
+ENTRY_KEYS = ("name", "args", "vmArgs", "cwd", "ixdInteraction")
 ENTRY_JSON = "entry-json: "
 LAMBDA = re.compile(r"^lambda\$(?P<method>[^$]+)\$\d+$")
 # javac names a lambda in a constructor or a static initializer after these words.
@@ -276,12 +278,54 @@ def require_model_loaded(entry, path, payload):
     return f"scene {scene} loaded the entry's model {loaded}"
 
 
-def judge_probe(report, ticket, entry):
-    """Refuse when a changed method the run never entered is not accepted by the definition of done.
+def interaction_for(entry):
+    """An opt-in shortcut, tool name and fully qualified changed method on the F5 entry."""
+    if "ixdInteraction" not in entry:
+        return None
+    action = entry["ixdInteraction"]
+    if not isinstance(action, dict) or not all(
+        isinstance(action.get(field), str) and action[field].strip() for field in ("key", "tool", "method")
+    ):
+        raise SystemExit("ixdInteraction requires --key, --tool and --method together")
+    return action
+
+
+def judge_interaction(action, observed, methods, entered):
+    """Require both an actual tool switch and a changed feature method first entered by that key."""
+    key, tool, target = action["key"], action["tool"], action["method"]
+    if not observed or observed.get("key") != key:
+        raise SystemExit(f"no observed shortcut {key} for {tool}; check the entry and update ixdar-cli")
+    startup = set(observed["startup"])
+    during = set(observed["during"])
+    before, after = observed["before"], observed["after"]
+    detail = (
+        f"action: {key} in {observed['sceneClass']}, active tool {before!r} -> {after!r}, "
+        f"consumed={observed['consumed']}; expected {tool!r} and {target}\n"
+        f"coverage: {len(startup)} method(s) before input, {len(during)} newly entered during the shortcut"
+    )
+    if not observed["consumed"] or before == after or after != tool:
+        raise SystemExit(f"{detail}\nshortcut did not switch to {tool}; check the key, scene and model")
+    newly_entered = (during & entered) - startup
+    if not any(
+        m["id"] in newly_entered
+        and not m["source"].startswith(AUTOMATION_PACKAGE)
+        and not m["preloaded"]
+        and f"{m['class']}.{m['method']}" == target
+        for m in methods
+    ):
+        raise SystemExit(
+            f"{detail}\nshortcut did not newly enter changed method {target}; check the feature path"
+        )
+    return detail
+
+
+def judge_probe(report, ticket, entry, observed=None):
+    """Check the declared shortcut or require complete unexcused method coverage.
 
     :param report: the probe report of the run
     :param ticket: the ticket record
     :param entry: the launch configuration, named in the refusal
+    :param observed: tool state and probe snapshots around the shortcut
     :return: verdict lines
     """
     methods, entered, unclaimed, errors = read_probe_report(report)
@@ -318,7 +362,13 @@ def judge_probe(report, ticket, entry):
         lines.append(
             f"  {outside} changed line(s) in {len(unclaimed)} file(s) sit in no method (imports, fields, comments)"
         )
-    if missing:
+    action = interaction_for(entry)
+    if action:
+        try:
+            lines.insert(0, judge_interaction(action, observed, methods, entered))
+        except SystemExit as error:
+            raise SystemExit("\n".join([str(error), *lines])) from error
+    elif missing:
         ticket_id = ticket.get("id", "<ID>")
         raise SystemExit(
             "\n".join(lines)
@@ -380,6 +430,11 @@ def check(path, branch, entry, ticket, base, places, project=None):
     for stale in (shot, verdict_file, report):
         stale.unlink(missing_ok=True)
     changes = changed_java_lines(path, base)
+    try:
+        action = interaction_for(entry)
+    except SystemExit as refusal:
+        write_verdict(verdict_file, "REFUSED", entry, [str(refusal)])
+        raise
     runner = ["uv", "run", *(["--project", str(project)] if project else []), "ixdar-cli"]
     command = [*runner, "launch", str(entry.get("name")), "--screenshot", str(shot)]
     if changes:
@@ -422,13 +477,17 @@ def check(path, branch, entry, ticket, base, places, project=None):
                 f"the changed-method probe wrote no report to {report}; nothing marked. Sync onto master "
                 f"(ixdar-cli launch --probe-changes and ixdar.automation.ChangedMethodProbe come from TOOL-86)."
             )
-        if changes and read_probe_report(report)[0]:
-            lines += judge_probe(report, ticket, entry)
-        else:
-            lines.append(require_dsl_from_change(entry, path, places))
         if not shot.is_file() or shot.stat().st_mtime < started:
             raise SystemExit(f"the launch run wrote no screenshot to {shot}; nothing marked.")
         lines.append(f"screenshot: {shot.relative_to(path)}, written by this run")
+        if changes and (action or read_probe_report(report)[0]):
+            if action and any(reuse.changed_dsl_files(place) for place in places):
+                lines.append(require_dsl_from_change(entry, path, places))
+            lines += judge_probe(report, ticket, entry, payload.get("interaction"))
+        elif action:
+            raise SystemExit("interactive verification needs a changed Java feature method")
+        else:
+            lines.append(require_dsl_from_change(entry, path, places))
     except SystemExit as refusal:
         write_verdict(verdict_file, "REFUSED", entry, lines + [str(refusal)])
         raise SystemExit("\n".join(lines) + f"\n{refusal}")

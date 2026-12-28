@@ -667,7 +667,8 @@ options:
 ### ixd wt launch-add
 ```
 usage: ixd wt launch-add [-h] --scene SCENE [--property PROPERTY]
-                         [--name NAME] [--heap HEAP]
+                         [--name NAME] [--heap HEAP] [--key KEY] [--tool TOOL]
+                         [--method METHOD]
                          [worktree_name]
 
 Add one entry to the Ixdar worktree's .vscode/launch.json, keeping the file's comments.
@@ -688,6 +689,12 @@ options:
   --name NAME          entry name, defaulting to "TICKET: scene"
   --heap HEAP          maximum JVM heap written as -Xmx<heap>: 4g (the
                        default) or 8g, the only sizes allowed
+  --key KEY            shortcut to send after the scene opens, for example
+                       CTRL+P
+  --tool TOOL          expected active tool after that key, for example mesh-
+                       review
+  --method METHOD      changed feature method the key must newly enter, for
+                       example ixdar.tools.review.MeshReview.start
 ```
 ### ixd wt launch-check
 ```
@@ -697,13 +704,14 @@ usage: ixd wt launch-check [-h] [--entry ENTRY] [--since SINCE]
 
 Run the ticket's launch entry once with the changed-method probe and refuse unless it shows the change.
 
-The gate ``wt done`` runs after the build, alone; it never marks the ticket, and needs a built
-worktree. The run must enter every method the diff changes under ``src/main/java`` (unless the
-definition of done says ``Launch does not run <Class.method>: <reason>``), open a changed
-``.dsl`` when no method changed, and load the ``-Dixdar.model`` it sets. The screenshot is
-``tmp/<branch>-launch.png``, the verdict ``tmp/<branch>-launch-check.txt``, the probe's rows
-``tmp/<branch>-probe.tsv``; the rules are in ``ixd/launch_check.py``. A film worktree's entry
-runs through Ixdar's ixdar-cli, in the Ixdar worktree of its name or the master slot.
+On a built worktree this runs the gate without marking the ticket. For tools use launch-add
+with --key CTRL+P --tool mesh-review --method ixdar.tools.review.MeshReview.start and a
+compatible --property ixdar.model=<file>. On an existing entry set ixdInteraction with
+key, tool and method on the first ticket configuration. The key must switch tools and
+newly enter that changed method. Other coverage is diagnostic. Verify deeper edits in tests.
+Otherwise the run must enter every unexcused changed method or open a changed DSL when no
+method changed. All runs must load the configured model. Find the screenshot, verdict and
+probe report in tmp/ under the branch name.
 
 positional arguments:
   worktree_name    worktree path or bare name, defaulting to the one holding

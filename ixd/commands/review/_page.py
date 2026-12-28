@@ -589,8 +589,16 @@ def verification_section(path, branch, ticket_id):
             if entry and launch_check.same_entry(judged, entry)
             else " (the entry changed since; not yet re-checked)"
         )
-        body += f"<h3>Launch check: {e(outcome)}{e(stale)}</h3><pre>{e(text)}</pre>"
-        if launch_shot.is_file():
+        body += f"<h3>Launch check: {e(outcome)}{e(stale)}</h3>"
+        interactive = judged.get("ixdInteraction")
+        if interactive and "\nprobe: " in text:
+            summary, report = text.split("\nprobe: ", 1)
+            counts, _, methods = report.partition("\n")
+            body += f"<pre>{e(summary)}\nprobe: {e(counts)}</pre>"
+            body += f"<details><summary>Changed methods</summary><pre>{e(methods)}</pre></details>"
+        else:
+            body += f"<pre>{e(text)}</pre>"
+        if launch_shot.is_file() and (not interactive or "\nscreenshot: " in text):
             body += (
                 f'<figure><a href="{e(launch_shot.as_uri())}"><img src="{e(launch_shot.as_uri())}"></a>'
                 f"<figcaption>{e(launch_shot.relative_to(path))}: the launch run's own capture</figcaption></figure>"
