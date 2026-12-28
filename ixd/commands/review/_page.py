@@ -765,6 +765,50 @@ def launch_button(ticket_id):
     )
 
 
+def launch_history(ticket_id):
+    """Show the last failure and link to all attempts, without treating CLI output as HTML."""
+    log = _launch.error_log(ticket_id)
+    latest = log.read_text(encoding="utf-8").rsplit("\n--- ", 1)[-1].strip() if log.is_file() else ""
+    return f"""
+    <details id="launch-errors" {"" if latest else "hidden"}>
+      <summary>Last Open in Ixdar failure</summary>
+      <a href="{e(log.name)}" target="_blank" rel="noopener">All launch errors</a>
+      <pre>{e(latest)}</pre>
+    </details>
+    <script>
+    (() => {{
+      const panel = document.getElementById("launch-errors");
+      const link = document.querySelector('a[href^="ixd-review:"]');
+      if (!link || location.protocol === "file:") return;
+      let timer, deadline = 0;
+      async function refresh() {{
+        clearTimeout(timer);
+        try {{
+          const response = await fetch(panel.querySelector("a").href, {{cache: "no-store"}});
+          if (response.ok) {{
+            const text = await response.text();
+            const latest = text.split("\\n--- ").at(-1).trim();
+            const output = panel.querySelector("pre");
+            if (latest && output.textContent !== latest) {{
+              output.textContent = latest;
+              panel.hidden = false;
+              panel.open = deadline > Date.now();
+              deadline = 0;
+            }}
+          }}
+        }} catch {{ /* The local server may be restarting. */ }}
+        if (deadline > Date.now()) timer = setTimeout(refresh, 3000);
+      }}
+      link.addEventListener("click", () => {{
+        deadline = Date.now() + 900000;
+        refresh();
+      }});
+      window.addEventListener("focus", refresh);
+      refresh();
+    }})();
+    </script>"""
+
+
 def render(ticket, ticket_path, worktree_path, record):
     """The whole page for one ticket, from the ticket, its stored results and the worktree's files.
 
@@ -801,6 +845,7 @@ def render(ticket, ticket_path, worktree_path, record):
     body = [
         f'<header><div class="id">{e(ticket_id)}</div><h1>{e(ticket.get("title", ticket_id))}</h1>'
         f'<div class="meta">{"".join(badges)}</div><div class="buttons">{"".join(buttons)}</div></header>',
+        launch_history(ticket_id) if launch else "",
         stored.get("reference", ""),
         open_decisions(ticket),
         section(

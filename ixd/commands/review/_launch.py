@@ -8,6 +8,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+from datetime import datetime
 from functools import cache
 from pathlib import Path
 
@@ -140,6 +141,7 @@ def link(ticket, checkout, entry):
     register()
     path = _store.cache_dir() / f"{ticket}.launch.json"
     path.parent.mkdir(parents=True, exist_ok=True)
+    error_log(ticket).open("a", encoding="utf-8").close()
     current = [str(checkout), entry]
     try:
         saved = json.loads(path.read_text(encoding="utf-8"))
@@ -173,7 +175,35 @@ def resolve(url):
     return checkout, entry["name"]
 
 
+def error_log(ticket):
+    """Per-ticket history served as plain text beside the review page."""
+    return _store.cache_dir() / f"{ticket.lower()}.launch-errors.txt"
+
+
 def launch(url):
+    """Keep the CLI output even if compilation fails before a viewer log exists."""
+    match = LINK.fullmatch(url)
+    if not match:
+        raise ValueError("Invalid Ixdar review link.")
+    ticket = match.group(1)
+    try:
+        _start(url)
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as error:
+        detail = str(error)
+        if isinstance(error, subprocess.TimeoutExpired):
+            detail += "\n" + ((error.stdout or b"") + (error.stderr or b"")).decode(errors="replace")
+        log = error_log(ticket)
+        stamp = datetime.now().astimezone().isoformat(timespec="seconds")
+        try:
+            log.parent.mkdir(parents=True, exist_ok=True)
+            with log.open("a", encoding="utf-8") as history:
+                history.write(f"\n--- {stamp} {ticket.upper()} ---\n{detail.strip()}\n")
+        except OSError as failure:
+            raise RuntimeError(f"{detail[-2000:]}\nCould not save launch history: {failure}") from error
+        raise RuntimeError(f"{detail[-2000:]}\nLaunch history: {log}") from error
+
+
+def _start(url):
     """Use the launcher's paired CLI during development, otherwise the installed checkout's CLI."""
     checkout, name = resolve(url)
     project = paths.repo_home() / "Ixdar"
@@ -194,7 +224,9 @@ def launch(url):
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     if result.returncode:
-        raise RuntimeError(f"{name} could not start.\n{(result.stdout + result.stderr)[-2400:]}")
+        raise RuntimeError(
+            f"{name} could not start (exit {result.returncode}).\n{result.stdout}\n{result.stderr}"
+        )
 
 
 if __name__ == "__main__":
