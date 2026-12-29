@@ -145,9 +145,9 @@ Merge a worktree's change into the main branch and clean up after it.
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
 fast-forward the main checkout, record the measured benchmark times as master's baseline, close
 VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
-landed event and recompile the main checkout. A ticket with worktrees in several repositories
-lands in all of them or in none. Run again after resolving a stopped sync's conflicts, or on a
-folder already landed, it finishes the job. A stacked worktree refuses unless ``--force``.
+landed event and recompile. After DONE, push each integration branch including earlier local
+commits. Local merges succeed together. Retry failed pushes with the printed commands.
+Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
 
 positional arguments:
   worktree_name         worktree path or bare name, defaulting to the one
@@ -166,8 +166,7 @@ options:
   --keep-worktree       merge but leave the worktree and branch in place
   --no-build            skip recompiling the main checkout after the merge, so
                         the next F5 runs pre-merge classes
-  --no-mark             leave the ticket's status alone instead of marking it
-                        DONE
+  --no-mark             skip both marking DONE and pushing code
   --force               land a stacked worktree as one commit with its
                         unlanded bases; each base is tagged folded/<name>,
                         removed and marked DONE

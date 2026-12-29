@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from ... import editor, events, perf_records, worktree
 from ...registry import CliOption, cli_command
+from ._publish import publish
 
 TICKET_REPO = worktree.TICKET_REPO
 # git config key under branch.<name> listing the unlanded bases a --force land takes in.
@@ -37,9 +38,9 @@ def land(
     Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
     fast-forward the main checkout, record the measured benchmark times as master's baseline, close
     VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
-    landed event and recompile the main checkout. A ticket with worktrees in several repositories
-    lands in all of them or in none. Run again after resolving a stopped sync's conflicts, or on a
-    folder already landed, it finishes the job. A stacked worktree refuses unless ``--force``.
+    landed event and recompile. After DONE, push each integration branch including earlier local
+    commits. Local merges succeed together. Retry failed pushes with the printed commands.
+    Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param message: override the commit message entirely, instead of building it from the ticket
@@ -47,17 +48,23 @@ def land(
     :param keep_launch: keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them
     :param keep_worktree: merge but leave the worktree and branch in place
     :param no_build: skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes
-    :param no_mark: leave the ticket's status alone instead of marking it DONE
+    :param no_mark: skip both marking DONE and pushing code
     :param force: land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE
     :param folded_into: the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing
     :param dry_run: print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing
     """
     leftover = worktree.leftover_directory(worktree_name)
     if leftover is not None:
-        clean_up_leftover(*leftover)
+        if dry_run:
+            print(f"Would finish cleanup of {leftover[0]} without another merge")
+            return 0
+        clean_up_leftover(*leftover, no_mark=no_mark)
         return 0
     path, branch, main_branch = worktree.resolve_worktree(worktree_name, allow_rebase=True)
     if folded_into:
+        if dry_run:
+            print(f"Would retire {branch} inside {folded_into} without another merge or push")
+            return 0
         if worktree.changed_files(path):
             raise SystemExit(f"{branch} has uncommitted changes, which retiring it would leave behind")
         print(f"== retiring {branch}: its work landed inside {folded_into}")
@@ -68,7 +75,7 @@ def land(
         return 0
     group = worktree.ticket_group(path, branch)
     if dry_run:
-        dry_run_report(group, branch, message, body, force, keep_launch)
+        dry_run_report(group, branch, message, body, force, keep_launch, no_mark)
         return 0
     multiple = len(group) > 1
     subject = message.strip() or default_message(branch, body)
@@ -276,13 +283,20 @@ def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
             editor.remove_folder(item.path)
 
     branch = items[0].branch
-    if not no_mark:
-        mark_ticket_done(branch, landed=[item.path for item in items])
+    marked = not no_mark and mark_ticket_done(branch, landed=[item.path for item in items])
     for item in items:
         for base in item.folded:
             retire_folded_base(item.main_checkout, base, branch, keep_worktree, no_mark)
     ticket = worktree.ticket_for(branch) or {}
-    commits = [worktree.git(item.main_checkout, "rev-parse", "--short", "HEAD") for item in items]
+    tips = [
+        (
+            item.main_checkout,
+            item.main_branch,
+            worktree.git(item.main_checkout, "rev-parse", f"refs/heads/{item.main_branch}"),
+        )
+        for item in items
+    ]
+    commits = [sha[:7] for _, _, sha in tips]
     events.record(
         "landed",
         ticket.get("id", branch),
@@ -297,6 +311,8 @@ def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
         if not no_build:
             for item in items:
                 rebuild_main_checkout(item.main_checkout)
+        if marked:
+            publish(tips)
     finally:
         for item in items:
             if close_last:
@@ -305,7 +321,7 @@ def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
                 editor.remove_folder(item.path)
 
 
-def dry_run_report(group, branch, message, body, force, keep_launch):
+def dry_run_report(group, branch, message, body, force, keep_launch, no_mark):
     """Print what a land of the ticket would do in every repository, changing nothing.
 
     :param group: the ticket's worktrees in landing order
@@ -314,6 +330,7 @@ def dry_run_report(group, branch, message, body, force, keep_launch):
     :param body: which ticket field becomes the commit body
     :param force: whether ``--force`` was given
     :param keep_launch: whether launch entries would be kept
+    :param no_mark: whether to skip DONE and publication
     """
     subject = message.strip() or default_message(branch, body)
     print(f"== dry run: land {branch} as: {subject.splitlines()[0]}")
@@ -362,8 +379,11 @@ def dry_run_report(group, branch, message, body, force, keep_launch):
             f"{slot.parent.parent.parent.name}: fast-forward its main branch (undone with reset --keep if a later one fails)"
         )
     steps.append("remove " + ", ".join(str(slot) for slot in group) + " and their branches")
-    steps.append(f"mark {branch.upper()} DONE once")
+    if not no_mark:
+        steps.append(f"mark {branch.upper()} DONE once")
     steps.append("record the landed event and rebuild each main checkout that has a pom.xml")
+    if not no_mark:
+        steps.append("after DONE, push each integration branch including all earlier local commits")
     for number, step in enumerate(steps, 1):
         print(f"   {number}. {step}")
     if refusals:
@@ -500,7 +520,7 @@ def retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark):
         worktree.ticket_command("mark", "done", ticket["id"], after=done)
 
 
-def clean_up_leftover(slot, main_checkout):
+def clean_up_leftover(slot, main_checkout, no_mark=False):
     """Finish a land that stopped after the merge: branch gone, ticket DONE, editor off, folder gone.
 
     Landing or removing a worktree an editor still shows leaves a folder the editor keeps writing
@@ -528,14 +548,17 @@ def clean_up_leftover(slot, main_checkout):
     elif branch:
         print(f"== {slot.name} is not in {main_branch}; branch and ticket left alone")
     ticket = worktree.ticket_for(slot.name)
-    if merged and ticket and ticket.get("status") != "DONE":
-        mark_ticket_done(slot.name, landed=slot)
+    marked = False
+    if not no_mark and merged and ticket and ticket.get("status") != "DONE":
+        marked = mark_ticket_done(slot.name, landed=slot)
     if editor.running_in_vscode():
         editor.close_and_remove_after_exit(slot, main_checkout, (ticket or {}).get("id", slot.name))
     else:
         editor.close_and_remove(slot, main_checkout)
     if worktree.enclosing_worktree_slot(worktree.shell_directory()) == slot:
         print(f"your shell is still in the deleted folder: cd {main_checkout}")
+    if marked:
+        publish([(main_checkout, main_branch, worktree.git(main_checkout, "rev-parse", "HEAD"))])
     print("done")
 
 
@@ -640,6 +663,7 @@ def mark_ticket_done(branch, landed=None):
 
     :param branch: the worktree's branch, whose upper-cased name is the ticket id
     :param landed: the worktree just landed, or the list of them, which do not count as ones left
+    :return: whether the ticket store accepted the DONE command
     """
     ticket = worktree.ticket_for(branch)
     if not ticket:
@@ -654,7 +678,7 @@ def mark_ticket_done(branch, landed=None):
             + " (the last one to land marks it DONE)"
         )
         return
-    worktree.ticket_command("mark", "done", ticket["id"], after="the merge itself is done")
+    return worktree.ticket_command("mark", "done", ticket["id"], after="the merge itself is done")
 
 
 def rebuild_main_checkout(main_checkout):

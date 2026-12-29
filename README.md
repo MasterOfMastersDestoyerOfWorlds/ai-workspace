@@ -258,9 +258,9 @@ ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--ke
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
 fast-forward the main checkout, record the measured benchmark times as master's baseline, close
 VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
-landed event and recompile the main checkout. A ticket with worktrees in several repositories
-lands in all of them or in none. Run again after resolving a stopped sync's conflicts, or on a
-folder already landed, it finishes the job. A stacked worktree refuses unless ``--force``.
+landed event and recompile. After DONE, push each integration branch including earlier local
+commits. Local merges succeed together. Retry failed pushes with the printed commands.
+Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -270,7 +270,7 @@ folder already landed, it finishes the job. A stacked worktree refuses unless ``
 | `--keep-launch` | off | keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them |
 | `--keep-worktree` | off | merge but leave the worktree and branch in place |
 | `--no-build` | off | skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes |
-| `--no-mark` | off | leave the ticket's status alone instead of marking it DONE |
+| `--no-mark` | off | skip both marking DONE and pushing code |
 | `--force` | off | land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE |
 | `--folded-into` | — | the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing |
 | `--dry-run` | off | print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing |

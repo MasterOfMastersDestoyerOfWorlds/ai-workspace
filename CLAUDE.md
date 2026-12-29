@@ -161,7 +161,9 @@ leave their work uncommitted; they run `sync` when they need newer master. The
 user alone merges to master, with `ixd land <name>` (sync, remove the launch.json entries named after a ticket while
 other launch.json changes land, squash-commit with the ticket title as message, fast-forward
 master, move a VS Code window showing the worktree back to the main checkout, remove the worktree
-and branch, mark the ticket DONE, rebuild), or closes it without merging with `ixd wt archive <name> --reason "..."` (commit the
+and branch, mark the ticket DONE, rebuild, then push each integration branch with all earlier
+local commits). `--no-mark` skips publication. Retry failed pushes with the printed commands
+without repeating the landing. The user can also close without merging with `ixd wt archive <name> --reason "..."` (commit the
 diff where it sits, tag it `archive/<name>` with the reason, remove the worktree and branch, mark
 the ticket ARCHIVED; `git worktree add <path> archive/<name>` brings it back). `land` and
 `wt archive` are on the deny list in every spelling; never run them or suggest a way around them.
