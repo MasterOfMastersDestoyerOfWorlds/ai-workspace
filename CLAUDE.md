@@ -161,7 +161,7 @@ leave their work uncommitted; they run `sync` when they need newer master. The
 user alone merges to master, with `ixd land <name>` (sync, remove the launch.json entries named after a ticket while
 other launch.json changes land, squash-commit with the ticket title as message, fast-forward
 master, move a VS Code window showing the worktree back to the main checkout, remove the worktree
-and branch, mark the ticket DONE, rebuild, then push each integration branch with all earlier
+and branch, mark the ticket DONE, regenerate its review page, rebuild, then push each integration branch with all earlier
 local commits). `--no-mark` skips publication. Retry failed pushes with the printed commands
 without repeating the landing. The user can also close without merging with `ixd wt archive <name> --reason "..."` (commit the
 diff where it sits, tag it `archive/<name>` with the reason, remove the worktree and branch, mark

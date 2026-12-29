@@ -13,6 +13,7 @@ from typing import Annotated, Literal
 
 from ... import editor, events, perf_records, worktree
 from ...registry import CliOption, cli_command
+from ..review import review
 from ._publish import publish
 
 TICKET_REPO = worktree.TICKET_REPO
@@ -37,8 +38,8 @@ def land(
 
     Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
     fast-forward the main checkout, record the measured benchmark times as master's baseline, close
-    VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
-    landed event and recompile. After DONE, push each integration branch including earlier local
+    VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
+    its page, log the landing and recompile. Push each integration branch after DONE, including local
     commits. Local merges succeed together. Retry failed pushes with the printed commands.
     Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
 
@@ -517,7 +518,7 @@ def retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark):
     note = f"Landed {datetime.date.today().isoformat()} inside {into} (ixd land --force); its branch is tag {tag}"
     done = "the merge itself is done"
     if worktree.ticket_command("update", ticket["id"], "--add-changes", note, after=done):
-        worktree.ticket_command("mark", "done", ticket["id"], after=done)
+        mark_done_and_render(ticket["id"])
 
 
 def clean_up_leftover(slot, main_checkout, no_mark=False):
@@ -678,7 +679,23 @@ def mark_ticket_done(branch, landed=None):
             + " (the last one to land marks it DONE)"
         )
         return
-    return worktree.ticket_command("mark", "done", ticket["id"], after="the merge itself is done")
+    return mark_done_and_render(ticket["id"])
+
+
+def mark_done_and_render(ticket_id):
+    """Refresh the served HTML from the moved ticket without rerunning worktree checks."""
+    if not worktree.ticket_command("mark", "done", ticket_id, after="the merge itself is done"):
+        return False
+    try:
+        if not review.render_pages({ticket_id: None}):
+            raise FileNotFoundError(f"could not find {ticket_id} after marking DONE")
+    except (Exception, SystemExit) as error:
+        # The ticket is already DONE. A cache failure must not block publication.
+        print(
+            f"== warning: {ticket_id} is DONE but page regeneration failed: {error}\n"
+            f"   Retry with `ixd review {ticket_id} --page-only`"
+        )
+    return True
 
 
 def rebuild_main_checkout(main_checkout):

@@ -144,8 +144,8 @@ Merge a worktree's change into the main branch and clean up after it.
 
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
 fast-forward the main checkout, record the measured benchmark times as master's baseline, close
-VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, log a
-landed event and recompile. After DONE, push each integration branch including earlier local
+VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
+its page, log the landing and recompile. Push each integration branch after DONE, including local
 commits. Local merges succeed together. Retry failed pushes with the printed commands.
 Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
 
