@@ -17,6 +17,8 @@ import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
+from .worktree import proposal_start
+
 LOG_CALL = re.compile(r"\bPlatforms\.(?:get\(\)\.)?log\(|\bSystem\.(?:out|err)\.print|\.printStackTrace\(")
 STRING_LITERAL = re.compile(r'"((?:[^"\\]|\\.)*)"')
 COUNTER_FIELD = re.compile(r"^\s*public\s+(?:int|long|float|double)\s+(\w*(?:Count|Ulps|Gap)|worst\w+)\s*;")
@@ -53,7 +55,7 @@ def added_java_lines(worktree):
     """Every line the change adds to a ``.java`` file, as {path: [(line number, text), ...]}.
 
     The whole working tree, untracked files included, is staged into a scratch index and diffed
-    against HEAD (which ``sync`` keeps on the base branch) with rename detection. A file moved to a
+    against the proposal fork with rename detection. A file moved to a
     new package is untracked until it lands, and would otherwise count as added in full, reporting
     every log line it already had; as a rename only the lines the move changed count.
 
@@ -71,7 +73,18 @@ def added_java_lines(worktree):
             ["git", "-C", str(worktree), "add", "-A", "--", "*.java"], env=env, capture_output=True
         )
         diff = subprocess.run(
-            ["git", "-C", str(worktree), "diff", "--cached", "-M", "--no-prefix", "--no-color", "-U0", "HEAD"]
+            [
+                "git",
+                "-C",
+                str(worktree),
+                "diff",
+                "--cached",
+                "-M",
+                "--no-prefix",
+                "--no-color",
+                "-U0",
+                proposal_start(worktree),
+            ]
             + ["--", "*.java"],
             env=env,
             capture_output=True,
@@ -164,7 +177,7 @@ def added_media(worktree):
 
     A screenshot or a scratch mesh written beside the code lands with the diff unless something
     stops it (TOOL-84 reached REVIEW holding fifteen automation screenshots). The added files are
-    the untracked ones git does not ignore plus any tracked file new against HEAD; a git-ignored
+    the untracked ones git does not ignore plus any tracked file new against the fork; a git-ignored
     file never reaches the diff and never counts, and neither does a path with a ``tmp`` directory
     anywhere in it, which is scratch output. A ``.glb`` is a ``glb`` finding, which no definition of
     done accepts, and a tracked one the change edits counts too: the user keeps GLBs out of git
@@ -173,6 +186,8 @@ def added_media(worktree):
     :param worktree: the worktree directory
     :return: one ``media`` or ``glb`` finding per file, its identifier the repository-relative path
     """
+
+    start = proposal_start(worktree)
 
     def names(*arguments):
         listing = subprocess.run(
@@ -184,11 +199,11 @@ def added_media(worktree):
         return {path for path in listing.split("\0") if path}
 
     added = names("ls-files", "--others", "--exclude-standard") | names(
-        "diff", "--name-only", "--diff-filter=A", "HEAD"
+        "diff", "--name-only", "--diff-filter=A", start
     )
     edited_meshes = {
         path
-        for path in names("diff", "--name-only", "--diff-filter=MR", "HEAD")
+        for path in names("diff", "--name-only", "--diff-filter=MR", start)
         if path.lower().endswith(NEVER_TRACKED_EXTENSIONS)
     }
     return [

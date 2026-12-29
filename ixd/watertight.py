@@ -1090,7 +1090,7 @@ def mirror_candidates(file, added):
 
 
 def added_lines(root, file):
-    """The lines a worktree's uncommitted change adds to a file.
+    """The lines a worktree's proposal adds to a file.
 
     :param root: the worktree
     :param file: a file inside it
@@ -1102,7 +1102,7 @@ def added_lines(root, file):
     if tracked.returncode != 0:
         return None
     diff = subprocess.run(
-        ["git", "-C", str(root), "diff", "-U0", "HEAD", "--", str(file)],
+        ["git", "-C", str(root), "diff", "-U0", worktree.proposal_start(root), "--", str(file)],
         capture_output=True,
         text=True,
         encoding="utf-8",

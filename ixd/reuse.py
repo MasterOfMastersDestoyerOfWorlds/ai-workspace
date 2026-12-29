@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from .worktree import proposal_start
+
 REUSE_CHECKS = "reuse-checks"
 MAIN_SOURCES = "*/src/main/java/*.java"
 NODE_ID = re.compile(r'@MeshNodeAnnotation\(\s*id\s*=\s*"(?P<id>[^"]+)"')
@@ -38,7 +40,7 @@ def git(path, *arguments):
 
 
 def added_names(path):
-    """The node ids and public class names the worktree has and its base (HEAD) does not.
+    """The node ids and public class names the worktree has and its base does not.
 
     Compared as sets, so a class moved to another package or a node file renamed is not new.
 
@@ -46,12 +48,13 @@ def added_names(path):
     :return: ``{name: kind}``, kind ``node`` or ``class``; a new class that declares a new node
         is listed by its node id only
     """
-    changed = set(git(path, "diff", "--name-only", "HEAD", "--", MAIN_SOURCES))
+    start = proposal_start(path)
+    changed = set(git(path, "diff", "--name-only", start, "--", MAIN_SOURCES))
     changed |= set(git(path, "ls-files", "--others", "--exclude-standard", "--", MAIN_SOURCES))
-    base_stems = {Path(relative).stem for relative in git(path, "ls-tree", "-r", "--name-only", "HEAD")}
+    base_stems = {Path(relative).stem for relative in git(path, "ls-tree", "-r", "--name-only", start)}
     base_ids = {
         match.group("id")
-        for line in git(path, "grep", "-h", "-o", "-E", HEAD_NODE_ID, "HEAD", "--", MAIN_SOURCES)
+        for line in git(path, "grep", "-h", "-o", "-E", HEAD_NODE_ID, start, "--", MAIN_SOURCES)
         for match in [NODE_ID.search(line)]
         if match
     }
@@ -107,7 +110,7 @@ def changed_dsl_files(path):
     :param path: the worktree directory
     :return: existing files, tracked changes and untracked ones
     """
-    names = set(git(path, "diff", "--name-only", "HEAD", "--", "*.dsl"))
+    names = set(git(path, "diff", "--name-only", proposal_start(path), "--", "*.dsl"))
     names |= set(git(path, "ls-files", "--others", "--exclude-standard", "--", "*.dsl"))
     return sorted(path / name for name in names if (path / name).is_file())
 
@@ -145,8 +148,9 @@ def java_reports(path):
     import java_reuse
 
     indexes = {}
-    reports = method_index.diff_reports(str(path), indexes)
-    changed = sorted(method_index.changed_sources(str(path)))
+    start = proposal_start(path)
+    reports = method_index.diff_reports(str(path), indexes, start)
+    changed = sorted(method_index.changed_sources(str(path), start))
     for suggestion in java_reuse.suggestions(changed, indexes=indexes):
         print(f"  advisory: {suggestion}")
     classpaths = {}
@@ -158,7 +162,7 @@ def java_reports(path):
             continue
         if root not in classpaths:
             classpaths[root] = checkstyle_edit.resolve_classpath(pom)
-        reports.extend(checkstyle_edit.new_method_violations(classpaths[root], source))
-        reports.extend(checkstyle_edit.public_single_caller_violations(root, source))
-        reports.extend(checkstyle_edit.comment_violations(source))
+        reports.extend(checkstyle_edit.new_method_violations(classpaths[root], source, start))
+        reports.extend(checkstyle_edit.public_single_caller_violations(root, source, start))
+        reports.extend(checkstyle_edit.comment_violations(source, start))
     return reports

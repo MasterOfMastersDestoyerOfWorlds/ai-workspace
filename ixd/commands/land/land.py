@@ -173,17 +173,18 @@ def prepare_landing(item, keep_launch):
     path, branch, main_branch = item.path, item.branch, item.main_branch
     finish_interrupted_sync(path, branch, main_branch)
     ahead, behind = worktree.ahead_behind(path, branch, main_branch)
-    squashed = not worktree.changed_files(path) and ahead > 0 and behind == 0
+    squashed = not worktree.changed_files(path) and ahead == 1 and behind == 0
     if not squashed:
         print(f"== sync {branch} onto {main_branch}")
         worktree.sync(path, branch, main_branch)
+        ahead, _ = worktree.ahead_behind(path, branch, main_branch)
 
     if not keep_launch:
         removed = worktree.strip_ticket_launch_entries(path)
         if removed:
             print(f"== removed ticket launch entries: {', '.join(removed)}")
 
-    if worktree.changed_files(path):
+    if worktree.changed_files(path) or (ahead and not squashed):
         require_clean_main_files(path, item.main_checkout)
         print(f"== squash-commit {branch}")
         worktree.commit(path, branch, main_branch, item.subject)
@@ -343,7 +344,7 @@ def dry_run_report(group, branch, message, body, force, keep_launch):
                 refusals.append(f"{repo}: a sync is in progress with conflict markers remaining")
         entries = [] if keep_launch else stripped_entries(path)
         print(f"   launch entries a land would strip: {', '.join(entries) if entries else 'none'}")
-        overlap = overlapping_files(path, main_checkout) if changed else []
+        overlap = overlapping_files(path, main_checkout) if changed or ahead else []
         if overlap:
             refusals.append(
                 f"{repo}: main checkout has uncommitted edits to {len(overlap)} file(s) this change touches"
@@ -542,7 +543,7 @@ def finish_interrupted_sync(path, branch, main_branch):
     """Complete a sync that stopped on conflicts, once the working tree no longer holds markers.
 
     This is `ixd wt continue` run on the user's behalf: the resolved files are staged, the rebase
-    step is committed, and the change is unpacked as an uncommitted diff again, so the land can go
+    step is committed, and loose edits are restored, so the land can go
     on as if the sync had never stopped. Markers still present are a refusal, not a prompt.
 
     :param path: the worktree directory
@@ -605,11 +606,12 @@ def overlapping_files(path, main_checkout):
     :return: sorted file names
     """
 
-    def touched(checkout):
-        status = worktree.git(checkout, "status", "--porcelain", "--untracked-files=all")
-        return {line[3:].split(" -> ")[-1].strip('"') for line in status.splitlines() if line.strip()}
+    def touched(checkout, base):
+        tracked = worktree.git(checkout, "diff", "--name-only", "--no-renames", "-z", base, "--")
+        new = worktree.git(checkout, "ls-files", "--others", "--exclude-standard", "-z")
+        return set((tracked + new).split("\0")) - {""}
 
-    return sorted(touched(path) & touched(main_checkout))
+    return sorted(touched(path, worktree.proposal_start(path)) & touched(main_checkout, "HEAD"))
 
 
 def require_already_merged(main_checkout, branch, main_branch):

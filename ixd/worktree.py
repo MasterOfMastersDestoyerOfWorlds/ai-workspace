@@ -6,11 +6,8 @@ branch, and these functions are the one allow-listed door. They act only on a *l
 never the main checkout, whose HEAD is a branch other than the main branch, and they only ever move
 that branch.
 
-The model: the worktree's uncommitted diff IS the proposed change, the "PR". The branch pointer sits
-on the main branch, so `git diff` in the worktree shows exactly what would land.
-
-`sync` never loses work. The change is parked in a temporary commit, replayed onto the main branch
-with `git rebase`, and unpacked back into the working tree. A conflicted replay leaves the rebase in
+The proposal includes local commits and working tree edits since the fork. `sync` rebases
+local commits and temporarily parks loose edits in a separate commit. A conflicted replay leaves the rebase in
 progress with the conflicting files listed, for `continue` or `abort`. Nothing here checks out,
 pushes, or writes to the main branch, and tmp/ is never staged or committed.
 
@@ -24,6 +21,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 from . import machine
@@ -1163,7 +1161,7 @@ def brief_text(worktree, branch, main_branch):
         )
     lines += [
         f"branch:   {branch}, created from {main_branch}",
-        "model:    the uncommitted diff in this worktree IS the proposed change; leave it uncommitted",
+        "model:    the proposal includes local commits and loose edits; leave your edits uncommitted",
         f"ticket:   {ticket_id}  {ticket_line}",
         "git:      add, commit, merge, branch, checkout, reset and stash are denied; ixd wt is the one door",
         f"  ixd wt status {branch}      branch, distance from {main_branch}, refs, changed files, diagnostics, last agent note",
@@ -1336,14 +1334,14 @@ def screenshots_under(worktree):
 
 
 def sync(worktree, branch, main_branch):
-    """Replay the worktree's uncommitted change onto the main branch and unpack it again.
+    """Rebase local commits and restore loose edits.
 
     :param worktree: the worktree directory
     :param branch: its branch
     :param main_branch: the branch to replay onto
     :return: True when the tree moved onto newer commits, False when it was already on top
     """
-    ahead, behind = ahead_behind(worktree, branch, main_branch)
+    _, behind = ahead_behind(worktree, branch, main_branch)
     fork = stack_fork_of(worktree, branch)
     if fork and base_branch_of(worktree, branch):
         tip = git(worktree, "rev-parse", main_branch)
@@ -1354,16 +1352,15 @@ def sync(worktree, branch, main_branch):
                 f"the working tree), so replaying onto it would drop that change; commit or land "
                 f"{main_branch} first"
             )
-    parked = stage_all(worktree)
-    if parked:
-        git(worktree, "commit", "--quiet", "--no-verify", "-m", PARK_MESSAGE)
-    if ahead == 0 and behind == 0:
-        if parked:
-            git(worktree, "reset", "--quiet", "--mixed", "HEAD~1")
+    if behind == 0 and (not fork or fork == git(worktree, "rev-parse", main_branch)):
         print(
             f"{branch}: already on top of {main_branch}; {len(changed_files(worktree))} file(s) uncommitted"
         )
         return False
+    if stage_all(worktree):
+        message = f"{PARK_MESSAGE} {uuid.uuid4().hex}"
+        park_record(worktree).write_text(message, encoding="utf-8")
+        git(worktree, "commit", "--quiet", "--no-verify", "-m", message)
     # A stacked change replays only its own commits: the base's commits before the fork may have
     # been re-committed or squash-landed under other hashes, and must not be replayed again.
     if replay(worktree, branch, main_branch, fork):
@@ -1389,6 +1386,9 @@ def replay(worktree, branch, main_branch, upstream=None):
     if result.returncode == 0:
         return True
     conflicts = git(worktree, "diff", "--name-only", "--diff-filter=U", check=False)
+    if not rebase_in_progress(worktree):
+        unpark(worktree)
+        raise SystemExit(f"{branch}: rebase failed: {result.stderr.strip()}")
     if not conflicts and not conflict_markers(worktree):
         # git rerere replayed a resolution recorded by an earlier sync and stopped for review.
         print(f"{branch}: conflict resolved from an earlier sync (git rerere); continuing")
@@ -1408,15 +1408,29 @@ def rebase_onto(worktree):
     return path.read_text().strip() if path.is_file() else None
 
 
+def park_record(worktree):
+    """Keep the parking identity across continue and abort in this worktree alone."""
+    return Path(git(worktree, "rev-parse", "--absolute-git-dir")) / "ixd-park"
+
+
+def unpark(worktree):
+    record = park_record(worktree)
+    if record.exists():
+        # Git may drop the parked patch if the new base already contains it.
+        if git(worktree, "log", "-1", "--format=%s") == record.read_text(encoding="utf-8"):
+            git(worktree, "reset", "--quiet", "--mixed", "HEAD~1")
+        record.unlink()
+
+
 def unpack(worktree, branch, main_branch):
-    """Drop the replayed commits back into the working tree as an uncommitted diff on main."""
-    git(worktree, "reset", "--quiet", "--mixed", main_branch)
+    """Restore loose edits above the rebased commits and advance the stack fork."""
+    unpark(worktree)
     if stack_fork_of(worktree, branch):
         git(worktree, "config", f"branch.{branch}.{FORK_KEY}", git(worktree, "rev-parse", main_branch))
     changed = changed_files(worktree)
     print(
         f"{branch}: now on {main_branch} ({git(worktree, 'rev-parse', '--short', main_branch)}) "
-        f"with {len(changed)} file(s) as the uncommitted diff"
+        f"with {len(changed)} file(s) uncommitted"
     )
 
 
@@ -1454,7 +1468,7 @@ def require_sync_in_progress(worktree, branch):
 
 
 def continue_rebase(worktree, branch, main_branch):
-    """Finish an interrupted sync once every conflict is resolved, then unpack the diff again."""
+    """Finish an interrupted sync once every conflict is resolved, then restore loose edits."""
     unresolved = git(worktree, "diff", "--name-only", "--diff-filter=U", check=False).splitlines()
     markers = conflict_markers(worktree)
     if markers:
@@ -1500,9 +1514,7 @@ def abort(worktree, branch):
     :param branch: its branch
     """
     git(worktree, "rebase", "--abort")
-    head_message = git(worktree, "log", "-1", "--format=%s")
-    if head_message == PARK_MESSAGE:
-        git(worktree, "reset", "--quiet", "--mixed", "HEAD~1")
+    unpark(worktree)
     print(f"{branch}: sync aborted; the working tree is back to its pre-sync state")
 
 
@@ -1517,15 +1529,29 @@ def commit(worktree, branch, main_branch, message):
     if not message.strip():
         raise SystemExit("commit message must not be empty")
     ahead, behind = ahead_behind(worktree, branch, main_branch)
-    if ahead or behind:
+    if behind:
         raise SystemExit(
             f"{branch} is {ahead} ahead / {behind} behind {main_branch}; run `sync` first so the "
             f"result is one commit directly on top of {main_branch}"
         )
-    if not stage_all(worktree):
+    base = git(worktree, "rev-parse", main_branch)
+    if change_start(worktree, main_branch) != base:
+        raise SystemExit(f"{branch}: run `sync` first to update its stack fork")
+    stage_all(worktree)
+    if not git(worktree, "diff", "--cached", "--name-only", base):
+        if ahead:
+            raise SystemExit(f"{branch}: the combined change is empty; keeping the existing commits")
         print(f"{branch}: nothing to commit outside tmp/")
         return
-    git(worktree, "commit", "--quiet", "-m", message)
+    original = git(worktree, "rev-parse", "HEAD")
+    if ahead:
+        git(worktree, "reset", "--quiet", "--soft", base)
+    try:
+        git(worktree, "commit", "--quiet", "-m", message)
+    except SystemExit:
+        if ahead:
+            git(worktree, "reset", "--quiet", "--soft", original)
+        raise
     print(
         f"{branch}: one commit {git(worktree, 'rev-parse', '--short', 'HEAD')} on top of {main_branch}; "
         f"fast-forwardable"
@@ -1534,6 +1560,11 @@ def commit(worktree, branch, main_branch, message):
 
 HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
 DIFF_HEADER = re.compile(r"^diff --git a/(.+?) b/(.+)$")
+
+
+def proposal_start(worktree):
+    """Compare review checks against the same fork as the full proposal diff."""
+    return change_start(worktree, main_branch_of(worktree))
 
 
 def change_start(worktree, base):

@@ -128,14 +128,13 @@ of the same name and add a `.vscode/launch.json` entry plus screenshots under `t
 can verify with F5. Git inside a worktree goes through `ixd wt` (the bare `wt` is an alias;
 installed from this repo's pyproject with `uv tool install --editable .`); it takes a worktree
 path or a bare name such as `craw-27`, refuses the main checkout and the main branch, and
-`git add`, `git commit`, `git merge` stay denied. The model:
-the worktree's uncommitted diff is the proposed change, sitting directly on top of master so
-`git diff` shows exactly what would land. The lifecycle is `wt new <ticket>` (create the worktree
+`git add`, `git commit`, `git merge` stay denied. The proposal includes all commits and loose edits since the worktree's
+fork. Sync preserves local commits and restores loose edits as uncommitted changes.
+The lifecycle is `wt new <ticket>` (create the worktree
 and branch, seed its environment, print the brief an agent needs), `wt status <ticket>` (branch,
 distance from master, its published and archived refs, changed files, added diagnostics, and the
 last note of the agent that worked there — this is what a relaunch reads instead of a hand-written
-brief), `wt sync <ticket>` (rebase that diff onto the current master and leave it uncommitted
-again), `wt launch-add <ticket> --scene <id>` (write the launch.json entry as JSONC, comments
+brief), `wt sync <ticket>` (rebase local commits and restore loose edits), `wt launch-add <ticket> --scene <id>` (write the launch.json entry as JSONC, comments
 intact) and `wt done <ticket>` (sync, refuse a ticket with no `review-summary` and a bug whose
 `incident-check` does not name a capture of the incident's own case re-run with the fix, refuse
 debugging scaffolding the ticket's definition of done

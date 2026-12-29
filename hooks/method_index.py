@@ -1137,12 +1137,12 @@ def block_report_lines(clones):
     return reports
 
 
-def changed_sources(module):
-    """The Java files the checkout's uncommitted diff touches under a module, each with its added
+def changed_sources(module, base="HEAD"):
+    """The Java files the diff from base touches under a module, each with its added
     lines (None for an untracked file)."""
     found = {}
     diff = subprocess.run(
-        ["git", "-C", module, "diff", "--no-renames", "-U0", "--relative", "HEAD", "--", "*.java"],
+        ["git", "-C", module, "diff", "--no-renames", "-U0", "--relative", base, "--", "*.java"],
         capture_output=True,
         text=True,
         check=True,
@@ -1208,11 +1208,11 @@ def added_block_reports(path, added, index=None):
     return block_report_lines(block_clones(queries, targets, print_lookup(wanted, targets), change))
 
 
-def diff_reports(checkout, indexes=None):
+def diff_reports(checkout, indexes=None, base="HEAD"):
     """Every DuplicateHelper and DuplicateBlock report on the lines a checkout's diff adds."""
     reports = []
     by_module = {}
-    for path, added in changed_sources(checkout).items():
+    for path, added in changed_sources(checkout, base).items():
         located = module_of(path)
         if located is not None and os.path.isfile(path):
             by_module.setdefault(located, {})[path] = added

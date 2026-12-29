@@ -391,10 +391,10 @@ def run_checkstyle(classpath, path, configuration=CHECKSTYLE_CONFIGURATION):
     return output
 
 
-def added_lines(path):
-    """Returns the line numbers the file's uncommitted diff adds, or None when all of it is new.
+def added_lines(path, base="HEAD"):
+    """Return line numbers added since base, or None when the file is new.
 
-    In an Ixdar worktree HEAD is the base tip, so this is exactly the proposed change. An untracked
+    An untracked
     file that git sees as a rename of a file the change deletes (a class moved to another package)
     counts only the lines the move changed, so existing helpers are not reported as new.
     """
@@ -407,9 +407,9 @@ def added_lines(path):
             check=False,
         )
         if tracked.returncode != 0:
-            return moved_file_added_lines(directory, path)
+            return moved_file_added_lines(directory, path, base)
         diff = subprocess.run(
-            ["git", "-C", directory, "diff", "-U0", "HEAD", "--", path],
+            ["git", "-C", directory, "diff", "-U0", base, "--", path],
             capture_output=True,
             text=True,
             check=False,
@@ -419,11 +419,11 @@ def added_lines(path):
     return hunk_lines(diff.stdout.splitlines())
 
 
-def moved_file_added_lines(directory, path):
+def moved_file_added_lines(directory, path, base):
     """The added lines of an untracked file that is a rename, or None when it is genuinely new.
 
     The working tree is staged into a scratch index so the real index is untouched, then diffed
-    against HEAD with rename detection.
+    against the base with rename detection.
     """
     toplevel = subprocess.run(
         ["git", "-C", directory, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
@@ -434,7 +434,7 @@ def moved_file_added_lines(directory, path):
         for step in (["read-tree", "HEAD"], ["add", "-A", "--", "*.java"]):
             subprocess.run(["git", "-C", toplevel, *step], env=env, capture_output=True, check=False)
         diff = subprocess.run(
-            ["git", "-C", toplevel, "diff", "--cached", "-M", "--no-prefix", "-U0", "HEAD", "--", "*.java"],
+            ["git", "-C", toplevel, "diff", "--cached", "-M", "--no-prefix", "-U0", base, "--", "*.java"],
             env=env,
             capture_output=True,
             text=True,
@@ -464,7 +464,7 @@ def hunk_lines(diff_lines):
     return lines
 
 
-def new_method_violations(classpath, path):
+def new_method_violations(classpath, path, base="HEAD"):
     """Return incremental Checkstyle violations on lines this change adds."""
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(INCREMENTAL_CONFIGURATION, "w", encoding="utf-8") as handle:
@@ -473,7 +473,7 @@ def new_method_violations(classpath, path):
     if not flagged:
         return []
     main_source = MAIN_SOURCE_SEGMENT in os.path.abspath(path)
-    added = added_lines(path)
+    added = added_lines(path, base)
     reports = []
     for line in flagged:
         position = VIOLATION_POSITION.match(line)
@@ -494,7 +494,7 @@ def new_method_violations(classpath, path):
     return reports
 
 
-def public_single_caller_violations(root, path):
+def public_single_caller_violations(root, path, base="HEAD"):
     """Returns the public methods this change adds that main code calls from one place or none."""
     if MAIN_SOURCE_SEGMENT not in os.path.abspath(path):
         return []
@@ -503,7 +503,7 @@ def public_single_caller_violations(root, path):
             source = handle.read().splitlines()
     except OSError:
         return []
-    added = added_lines(path)
+    added = added_lines(path, base)
     candidates = []
     for number, line in enumerate(source, start=1):
         if added is not None and number not in added:
@@ -587,14 +587,14 @@ def duplicate_helper_violations(path, index=None):
     return added_method_reports(path, added, index) + blocks
 
 
-def comment_violations(path):
+def comment_violations(path, base="HEAD"):
     """Returns the // comments this change adds, named by whether they sit in a method body."""
     try:
         with open(path, encoding="utf-8") as handle:
             source = handle.read().splitlines()
     except OSError:
         return []
-    added = added_lines(path)
+    added = added_lines(path, base)
     name = os.path.basename(path)
     type_bodies = []
     pending = ""

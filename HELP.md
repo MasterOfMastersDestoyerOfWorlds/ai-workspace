@@ -418,8 +418,8 @@ positional arguments:
                     code hunk unstaged for review.
     status          Show the branch, its refs, the changed files, added
                     diagnostics, cited papers, and the last agent note.
-    sync            Rebase the uncommitted change onto the main branch and
-                    leave it uncommitted again.
+    sync            Rebase local commits onto the current base and keep loose
+                    edits uncommitted.
     watertight      Build each output of the changed DSLs headless; refuse one
                     that is open or wound inward, naming the node.
     watertight-sweep
@@ -974,10 +974,10 @@ options:
 ```
 usage: ixd wt sync [-h] [--base BASE] [--carry-base] [worktree_name]
 
-Rebase the uncommitted change onto the main branch and leave it uncommitted again.
+Rebase local commits onto the current base and keep loose edits uncommitted.
 
-Work is never lost: the change is parked in a temporary commit, replayed, then unpacked. A real
-conflict leaves the rebase in progress with the files listed, for `continue` or `abort`.
+Only loose edits are parked temporarily. If a conflict stops the rebase, resolve the listed
+files and run `continue`, or run `abort` to restore the previous state.
 
 A worktree stacked with ``wt new --base`` replays onto its base branch instead. Afterwards the
 tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``, so F5 never runs

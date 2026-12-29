@@ -157,7 +157,7 @@ uv run black ixd hooks
 | [`ixd wt stage-like`](#ixd-wt-stage-like) | Stage every hunk in the cluster of the hunk at ``<file>:<line>``, the line the cursor is on. |
 | [`ixd wt stage-moves`](#ixd-wt-stage-moves) | Uncommit the change, stage its move hunks, and leave every code hunk unstaged for review. |
 | [`ixd wt status`](#ixd-wt-status) | Show the branch, its refs, the changed files, added diagnostics, cited papers, and the last agent note. |
-| [`ixd wt sync`](#ixd-wt-sync) | Rebase the uncommitted change onto the main branch and leave it uncommitted again. |
+| [`ixd wt sync`](#ixd-wt-sync) | Rebase local commits onto the current base and keep loose edits uncommitted. |
 | [`ixd wt watertight`](#ixd-wt-watertight) | Build each output of the changed DSLs headless; refuse one that is open or wound inward, naming the node. |
 | [`ixd wt watertight-sweep`](#ixd-wt-watertight-sweep) | Check every production DSL's outputs, and Ixdar's bundled DSLs' winding, and report each fault to ticket. |
 
@@ -905,14 +905,14 @@ each paper the ticket names. A ticket's worktrees in other repositories are on a
 
 ### ixd wt sync
 
-Rebase the uncommitted change onto the main branch and leave it uncommitted again.
+Rebase local commits onto the current base and keep loose edits uncommitted.
 
 ```
 ixd wt sync [WORKTREE_NAME] [--base BASE] [--carry-base]
 ```
 
-Work is never lost: the change is parked in a temporary commit, replayed, then unpacked. A real
-conflict leaves the rebase in progress with the files listed, for `continue` or `abort`.
+Only loose edits are parked temporarily. If a conflict stops the rebase, resolve the listed
+files and run `continue`, or run `abort` to restore the previous state.
 
 A worktree stacked with ``wt new --base`` replays onto its base branch instead. Afterwards the
 tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``, so F5 never runs
