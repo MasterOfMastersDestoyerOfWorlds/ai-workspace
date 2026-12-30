@@ -1,6 +1,5 @@
 """Verify a worktree's work and hand it to the user."""
 
-import fnmatch
 import hashlib
 import json
 import re
@@ -11,6 +10,7 @@ from typing import Annotated
 
 from ... import (
     diagnostics,
+    ixdar_tests,
     launch_check,
     perf,
     proposal_files,
@@ -23,7 +23,6 @@ from ... import (
 from ...registry import CliOption, cli_command
 from ..review import review as review_command
 
-VERIFY_TESTS = "verify-tests"
 GEN_DOCS_SOURCE = "ixdar_automation_cli/cli_commands/gen_docs.py"
 AUTOFIX_REPO = "autofix"
 AUTOFIX_RULE = re.compile(
@@ -46,19 +45,18 @@ def done(
     keyglyphs.png with its matching keyglyphs.json. Keep review evidence under ignored tmp/.
     Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
     Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
-    Then build, check the generated docs and web bundle, run the ticket's
-    verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
-    refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
-    the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
+    Then build, check the generated docs and web bundle and run Ixdar's full default Maven
+    suite including ArchUnit. Heavy tests remain opt-in. Check verify-tests against executed
+    cases and run uncovered selectors together. Time only ticket benchmarks against master.
+    Check launch coverage, tmp/ evidence for non-Maven repos and autofix's own fixtures and tests.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param fresh_baseline: run master's side of the benchmarks again, ignoring the recorded baselines
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     proposal_files.require_clean_proposal(path, branch)
-    tests = (worktree.ticket_for(branch) or {}).get(VERIFY_TESTS) or []
     print(
-        f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight and every changed DSL output's winding, build, check generated docs, run the named tests, time the benchmarks, run the launch entry "
+        f"== done {branch}: sync, check reuse, Java methods, comments and duplication, count production meshes watertight and every changed DSL output's winding, build, check generated docs, run the full unit suite and extra tests, time selected benchmarks, run the launch entry "
         f"and check it runs the change, mark REVIEW once every worktree of the ticket passed"
     )
     worktree.sync(path, branch, main_branch)
@@ -80,8 +78,7 @@ def done(
         print(
             f"== IDE classes: {', '.join(module.name for module in refreshed)} target-ide/ now hold the build"
         )
-    if tests:
-        run_named_tests(path, tests)
+    ixdar_tests.verify(path, [branch])
     perf.check(path, branch, fresh_baseline=fresh_baseline)
     entry = require_launch_entry(path, branch)
     print(f"== launch entry: {entry.get('name')} (scene {entry.get('args')})")
@@ -134,7 +131,7 @@ def finish_without_maven(path, branch):
     :return: 0 once the ticket is marked
     """
     print(
-        "== no pom.xml here (not a Maven project): build, named tests, benchmarks and the launch entry "
+        "== no pom.xml here (not a Maven project): build, unit tests, benchmarks and the launch entry "
         "are skipped; they are Ixdar's"
     )
     evidence = (
@@ -260,42 +257,6 @@ def require_rule_fixtures(path, rules):
             "(CheckFixture for a check)."
         )
     print(f"== rule fixtures: {len(rules)} changed rule(s), each with Before.java, After.java and its test")
-
-
-def run_named_tests(path, tests):
-    """Run the ticket's verify-tests and refuse unless every selector ran a test and all passed.
-
-    The pom sets ``failIfNoSpecifiedTests=false``, which every module without a matching test
-    needs, so a misspelt selector passes Maven silently. The reports the run wrote are read
-    instead: each selector's class pattern must match a report, and zero tests run refuses.
-
-    :param path: the worktree directory
-    :param tests: Maven ``-Dtest`` selectors, such as ``GoldenFingerprintTest`` or ``Ring*Test#escape``
-    """
-    started = time.time()
-    worktree.run_step("named tests", ["mvn", "-q", "test", f"-Dtest={','.join(tests)}"], path)
-    run = failed = 0
-    classes = []
-    for report in path.glob("*/target/surefire-reports/TEST-*.xml"):
-        if report.stat().st_mtime < started:
-            continue
-        suite = ElementTree.parse(report).getroot()
-        run += int(suite.get("tests", 0))
-        failed += int(suite.get("failures", 0)) + int(suite.get("errors", 0))
-        classes.append(report.stem.removeprefix("TEST-").rsplit(".", 1)[-1])
-    unmatched = [
-        selector
-        for selector in tests
-        if not any(fnmatch.fnmatchcase(name, selector.split("#")[0]) for name in classes)
-    ]
-    if run == 0 or failed or unmatched:
-        raise SystemExit(
-            f"named tests {', '.join(tests)}: {run} run, {failed} failed"
-            + (f", no test matched {', '.join(unmatched)}" if unmatched else "")
-            + "; nothing marked. Fix the selectors with generate_board.py update "
-            "--remove-verify-test / --add-verify-test."
-        )
-    print(f"== named tests: {run} run, 0 failed")
 
 
 def require_ticket_record(path, branch):

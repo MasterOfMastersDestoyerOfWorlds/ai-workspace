@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from ... import editor, events, perf_records, worktree
+from ... import editor, events, ixdar_tests, perf_records, worktree
 from ...registry import CliOption, cli_command
 from ..review import review
 from ._publish import publish
@@ -37,7 +37,9 @@ def land(
     """Merge a worktree's change into the main branch and clean up after it.
 
     Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
-    fast-forward the main checkout, record the measured benchmark times as master's baseline, close
+    run Ixdar's full default unit suite including ArchUnit and any uncovered verify-tests on
+    the combined change before any repository fast-forwards, then fast-forward the main checkout.
+    Heavy tests remain opt-in. Record the measured benchmark times as master's baseline, close
     VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
     its page, log the landing and recompile. Push each integration branch after DONE, including local
     commits. Local merges succeed together. Retry failed pushes with the printed commands.
@@ -204,6 +206,8 @@ def prepare_landing(item, keep_launch):
         require_already_merged(item.main_checkout, branch, main_branch)
     if item.pending:
         item.landed = worktree.git(path, "rev-parse", "--short", "HEAD")
+        if item.main_checkout.name == "Ixdar":
+            ixdar_tests.verify(path, [branch, *item.folded])
 
 
 def fast_forward_all(items, multiple):
@@ -375,6 +379,8 @@ def dry_run_report(group, branch, message, body, force, keep_launch, no_mark):
         steps.append(
             f"{repo}: finish an interrupted sync, sync onto its main branch, strip launch entries, squash-commit"
         )
+        if repo == "Ixdar":
+            steps.append("Ixdar: run the full default unit suite and uncovered verify-tests if pending")
     for slot in group:
         steps.append(
             f"{slot.parent.parent.parent.name}: fast-forward its main branch (undone with reset --keep if a later one fails)"

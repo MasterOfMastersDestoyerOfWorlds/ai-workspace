@@ -256,7 +256,9 @@ ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--ke
 ```
 
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
-fast-forward the main checkout, record the measured benchmark times as master's baseline, close
+run Ixdar's full default unit suite including ArchUnit and any uncovered verify-tests on
+the combined change before any repository fast-forwards, then fast-forward the main checkout.
+Heavy tests remain opt-in. Record the measured benchmark times as master's baseline, close
 VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
 its page, log the landing and recompile. Push each integration branch after DONE, including local
 commits. Local merges succeed together. Retry failed pushes with the printed commands.
@@ -529,10 +531,10 @@ Reject Blender files, scripts, Python geometry helpers and images except Ixdar's
 keyglyphs.png with its matching keyglyphs.json. Keep review evidence under ignored tmp/.
 Check the ticket, diagnostics, media, reuse, Java edits, duplication, watertight meshes and film gates.
 Name the node with inward or folded shells in changed DSL outputs, including those hidden by mirrors.
-Then build, check the generated docs and web bundle, run the ticket's
-verify-tests, time its perf-benchmarks against master, and run its launch entry headless,
-refusing a run that never reaches the change. Each refusal says what to fix. Without a pom.xml
-the gate is evidence under tmp/; autofix runs its rule fixtures and its own tests instead.
+Then build, check the generated docs and web bundle and run Ixdar's full default Maven
+suite including ArchUnit. Heavy tests remain opt-in. Check verify-tests against executed
+cases and run uncovered selectors together. Time only ticket benchmarks against master.
+Check launch coverage, tmp/ evidence for non-Maven repos and autofix's own fixtures and tests.
 
 | argument | default | meaning |
 | --- | --- | --- |

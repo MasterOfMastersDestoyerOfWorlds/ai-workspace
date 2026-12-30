@@ -1169,7 +1169,7 @@ def brief_text(worktree, branch, main_branch):
         f"  ixd wt sync {branch}        replay your diff onto the current {main_branch} (run it first, and for newer {main_branch})",
         f"  ixd wt launch-add {branch} --scene <id> [--property k=v]   the .vscode/launch.json entry for the user's F5",
         f"  ixd wt perf {branch}        time the ticket's perf-benchmarks against {main_branch}; refuses a regression",
-        f"  ixd wt done {branch}        sync, refuse a missing summary or an unshown incident fix, leftover diagnostics, unchecked or unused new nodes and duplicate blocks, a production mesh that is not watertight, an output wound inward or folded, build, time the benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
+        f"  ixd wt done {branch}        sync, refuse a missing summary or an unshown incident fix, leftover diagnostics, unchecked or unused new nodes and duplicate blocks, a production mesh that is not watertight, an output wound inward or folded, build, run Ixdar's default unit suite and extra verify-tests, time selected benchmarks, run that entry, check tmp/ screenshots, mark REVIEW",
         'reuse:    before writing a node or class, search by need: uv run ixdar-cli nodes --like "<what it must do>"; extend',
         "          the closest one. Each new node id or public class needs generate_board.py update ID --add-reuse-check",
         '          "<name>: searched <queries>; closest <existing>; <why none fits>" (the create-node skill)',
