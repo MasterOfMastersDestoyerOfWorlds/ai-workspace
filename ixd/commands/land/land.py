@@ -28,12 +28,10 @@ def land(
     body: Literal["none", "changes", "description"] = "none",
     keep_launch: bool = False,
     keep_worktree: bool = False,
-    no_build: bool = False,
     no_mark: bool = False,
     force: bool = False,
     folded_into: str = "",
     dry_run: bool = False,
-    build_host: str = "",
     test_host: str = "",
 ) -> int:
     """Merge a worktree's change into the main branch and clean up after it.
@@ -43,21 +41,19 @@ def land(
     the combined change before any repository fast-forwards, then fast-forward the main checkout.
     Heavy tests remain opt-in. Record the measured benchmark times as master's baseline, close
     VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
-    its page, log the landing and recompile. Push each integration branch after DONE, including local
-    commits. Local merges succeed together. Retry failed pushes with the printed commands.
-    Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
+    its page and log the landing. Push each integration branch after DONE, including local commits.
+    Retry failed pushes with the printed commands. Stacked worktrees require ``--force``.
+    To refresh local classes before launching a scene, run ``mvn -q compile`` in the main Ixdar checkout.
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param message: override the commit message entirely, instead of building it from the ticket
     :param body: commit body: the subject alone, the ticket's changes-made bullets, or its description
     :param keep_launch: keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them
     :param keep_worktree: merge but leave the worktree and branch in place
-    :param no_build: skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes
     :param no_mark: skip both marking DONE and pushing code
     :param force: land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE
     :param folded_into: the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing
     :param dry_run: print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing
-    :param build_host: SSH host or local for the Ixdar rebuild
     :param test_host: SSH host or local for combined Ixdar verification
     """
     leftover = worktree.leftover_directory(worktree_name)
@@ -107,7 +103,7 @@ def land(
             ):
                 raise SystemExit("Ixdar changed after verification. Retry before landing.")
     fast_forward_all(items, multiple)
-    finish_landings(items, keep_worktree, no_mark, no_build, multiple, build_host)
+    finish_landings(items, keep_worktree, no_mark, multiple)
     print("done")
     return 0
 
@@ -279,13 +275,12 @@ def roll_back(done):
     return "\n== " + "\n== ".join(lines) if lines else ""
 
 
-def finish_landings(items, keep_worktree, no_mark, no_build, multiple, build_host=""):
-    """Remove every worktree and branch, mark the ticket DONE once, record the event, rebuild.
+def finish_landings(items, keep_worktree, no_mark, multiple):
+    """Clean up worktrees, record the landing and push the integration branches after DONE.
 
     :param items: the merged :class:`Landing` list
     :param keep_worktree: leave the worktrees and branches in place
     :param no_mark: leave the ticket's status alone
-    :param no_build: skip recompiling the main checkouts
     :param multiple: whether the ticket landed in several repositories
     """
     close_last = not keep_worktree and editor.running_in_vscode()
@@ -327,9 +322,6 @@ def finish_landings(items, keep_worktree, no_mark, no_build, multiple, build_hos
         branch=", ".join(dict.fromkeys(item.main_branch for item in items)),
     )
     try:
-        if not no_build:
-            for item in items:
-                rebuild_main_checkout(item.main_checkout, build_host)
         if marked:
             publish(tips)
     finally:
@@ -402,7 +394,7 @@ def dry_run_report(group, branch, message, body, force, keep_launch, no_mark):
     steps.append("remove " + ", ".join(str(slot) for slot in group) + " and their branches")
     if not no_mark:
         steps.append(f"mark {branch.upper()} DONE once")
-    steps.append("record the landed event and rebuild each main checkout that has a pom.xml")
+    steps.append("record the landed event")
     if not no_mark:
         steps.append("after DONE, push each integration branch including all earlier local commits")
     for number, step in enumerate(steps, 1):
@@ -716,30 +708,3 @@ def mark_done_and_render(ticket_id):
             f"   Retry with `ixd review {ticket_id} --page-only`"
         )
     return True
-
-
-def rebuild_main_checkout(main_checkout, build_host=""):
-    """Recompile the main checkout so a scene launched from it picks up the merge.
-
-    :param main_checkout: the repository's main checkout
-    """
-    if not (main_checkout / "pom.xml").exists():
-        return
-    # The whole reactor: `-pl` would resolve the skipped modules from ~/.m2, which every
-    # worktree shares at one version.
-    command = ["mvn", "-q", "compile"]
-    if main_checkout.name == "Ixdar":
-        host = offload.destination("build-host", build_host)
-        if host != "local":
-            offload.run(main_checkout, host, "build", command)
-            worktree.refresh_ide_classes(main_checkout)
-            return
-    print(f"== rebuild {main_checkout} ({' '.join(command)})")
-    result = subprocess.run(
-        worktree.resolved(command), cwd=str(main_checkout), capture_output=True, text=True
-    )
-    if result.returncode != 0:
-        raise SystemExit(
-            "rebuild failed (the merge itself is done):\n" + (result.stderr or result.stdout).strip()[-3000:]
-        )
-    print("rebuilt; restart any running scene to pick up the merge")

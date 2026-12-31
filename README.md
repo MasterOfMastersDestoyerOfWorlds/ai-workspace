@@ -300,7 +300,7 @@ writes nothing, while any command's help runs past 10 lines.
 Merge a worktree's change into the main branch and clean up after it.
 
 ```
-ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run] [--build-host BUILD-HOST] [--test-host TEST-HOST]
+ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run] [--test-host TEST-HOST]
 ```
 
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
@@ -308,9 +308,9 @@ run Ixdar's full default unit suite including ArchUnit and any uncovered verify-
 the combined change before any repository fast-forwards, then fast-forward the main checkout.
 Heavy tests remain opt-in. Record the measured benchmark times as master's baseline, close
 VS Code windows on the worktree and remove it with its branch, mark the ticket DONE, refresh
-its page, log the landing and recompile. Push each integration branch after DONE, including local
-commits. Local merges succeed together. Retry failed pushes with the printed commands.
-Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force``.
+its page and log the landing. Push each integration branch after DONE, including local commits.
+Retry failed pushes with the printed commands. Stacked worktrees require ``--force``.
+To refresh local classes before launching a scene, run ``mvn -q compile`` in the main Ixdar checkout.
 
 | argument | default | meaning |
 | --- | --- | --- |
@@ -319,12 +319,10 @@ Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force`
 | `--body` `none` \| `changes` \| `description` | `none` | commit body: the subject alone, the ticket's changes-made bullets, or its description |
 | `--keep-launch` | off | keep the ticket-named launch.json entries (the F5 aids wt launch-add writes) instead of removing them |
 | `--keep-worktree` | off | merge but leave the worktree and branch in place |
-| `--no-build` | off | skip recompiling the main checkout after the merge, so the next F5 runs pre-merge classes |
 | `--no-mark` | off | skip both marking DONE and pushing code |
 | `--force` | off | land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE |
 | `--folded-into` | — | the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing |
 | `--dry-run` | off | print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing |
-| `--build-host` | — | SSH host or local for the Ixdar rebuild |
 | `--test-host` | — | SSH host or local for combined Ixdar verification |
 
 ## ninfer
