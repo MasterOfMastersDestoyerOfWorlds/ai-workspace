@@ -9,11 +9,12 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from hook_common import PATCH_HEADER  # noqa: E402
+
 CACHE = HERE.parent / "tmp" / "codex-hooks"
 SHELL = ("shell_edit_guard", "sleep_poll_guard", "jfr_guard", "comfy_guard")
-BEFORE = ("perf_acceptance_guard", "main_checkout_guard", "heap_guard", "snapshot_edit")
+BEFORE = ("perf_acceptance_guard", "heap_guard", "snapshot_edit")
 JAVA = ("checkstyle_edit", "structural_constant_edit")
-HEADER = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
 USER_ONLY = re.compile(
     r"\b(?:ixd(?:\.cli)?|uvx?)\s+land\b|\bwt\s+archive\b|\bworktree_land\.py\b"
     r"|\bcommands[/\\](?:land|wt[/\\]archive)\b|\bgh\s+api\b"
@@ -35,9 +36,9 @@ def edits(event):
     changes = {}
     current = None
     for line in event["tool_input"]["command"].splitlines():
-        match = HEADER.match(line)
+        match = PATCH_HEADER.match(line)
         if match:
-            current = str((cwd / match[1].strip()).resolve())
+            current = str(cwd / match[1].strip())
             changes.setdefault(current, [])
         elif current and line.startswith("+"):
             changes[current].append(line[1:])
@@ -134,7 +135,11 @@ def normalize(event):
         "command": args.get("command") or args.get("cmd") or args.get("patch") or args.get("input") or "",
     }
     if isinstance(event["tool_input"]["command"], list):
-        event["tool_input"]["command"] = " ".join(event["tool_input"]["command"])
+        argv = event["tool_input"]["command"]
+        if len(argv) >= 3 and Path(argv[0]).name in ("sh", "bash", "zsh") and argv[1] in ("-lc", "-c"):
+            event["tool_input"]["command"] = argv[2]
+        else:
+            event["tool_input"]["command"] = " ".join(argv)
     if event["tool_name"] in ("exec_command", "shell", "shell_command", "PowerShell"):
         event["tool_name"] = "Bash"
     return event
@@ -150,6 +155,7 @@ def checks(event, scoped=False):
             command = event["tool_input"]["command"]
             if not scoped and (USER_ONLY.search(command) or GIT_WRITE.search(command)):
                 raise ValueError("Use ixd wt for ticket changes. Landing and archiving are user-only.")
+            yield "main_checkout_guard", event
             for hook in (("shell_edit_guard",) if scoped else SHELL + BEFORE):
                 yield hook, event
         yield from shell_java(event, pre, roots, scoped)
@@ -159,12 +165,20 @@ def checks(event, scoped=False):
             from ixd.paths import repo_path
 
             base = repo_path("Ixdar").resolve()
-            if pre:
+        changes = list(edits(event))
+        if scoped:
+            changes = [
+                edit
+                for edit in changes
+                if Path(edit["tool_input"]["file_path"]).resolve().is_relative_to(base)
+            ]
+        if pre:
+            targets = [edit["tool_input"]["file_path"] for edit in changes]
+            yield "main_checkout_guard", {**event, "tool_input": {"file_paths": targets}}
+            if scoped:
                 return
-        for edit in edits(event):
+        for edit in changes:
             path = Path(edit["tool_input"]["file_path"])
-            if scoped and not path.is_relative_to(base):
-                continue
             if pre:
                 for hook in BEFORE:
                     yield hook, edit

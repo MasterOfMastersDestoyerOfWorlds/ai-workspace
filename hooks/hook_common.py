@@ -87,6 +87,7 @@ PROTECTED = "protected"
 EXEMPT = "exempt"
 
 SHELL_OPERATORS = re.compile(r"\|\||&&|[;|\n]")
+PATCH_HEADER = re.compile(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$")
 
 HEREDOC_START = re.compile(r"<<-?\s*(['\"]?)([A-Za-z_][A-Za-z0-9_]*)\1")
 

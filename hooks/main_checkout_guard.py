@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
-"""Keeps agent output out of the main checkouts of Ixdar and cromwell_movie.
+"""Block agent writes to main checkouts and report stray renders after tool calls.
 
-Two events, one rule (the scan is ``ixd/checkout_guard.py``):
-
-* PreToolUse on Edit, Write, MultiEdit and Bash refuses a write of a ``.glb``, ``.obj``,
-  ``.blend``, ``.png`` or ``.mp4``, or of anything under ``screenshots/``, into a main checkout
-  (a Write's path, or the target of a shell redirection or an output flag such as ``-o``,
-  ``--out`` and ``--screenshot``). Renders and exports go under the worktree's ``tmp/``.
-* PostToolUse on the same tools reports the files that appeared in a main checkout after the oldest
-  open worktree began. It reports rather than blocks the work, says each path once until the list
-  changes, and looks at most every 20 seconds, so a clean session costs nothing.
-
-The user's own files are never blamed: only files newer than the oldest open worktree count.
+This is a preflight for explicit paths, not a shell sandbox. Arbitrary programs, computed
+filenames, shell functions, substitutions and nested interpreters can hide writes.
 """
 
 import json
@@ -24,7 +15,19 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from hook_common import block, command_of, read_event, split_segments, tokenize  # noqa: E402
+from hook_common import (
+    HEREDOC_START,
+    PATCH_HEADER,
+    block,
+    command_of,
+    program_name,
+    read_event,
+    split_segments,
+    strip_heredoc_bodies,
+    strip_quoted_spans,
+    tokenize,
+)  # noqa: E402
+from shell_edit_guard import arguments_after_program, in_place_editor_targets, tee_targets  # noqa: E402
 from ixd import checkout_guard, paths  # noqa: E402
 
 STATE_FILE = Path.home() / ".cache" / "ai-workspace-hooks" / "main-checkout-leaks.json"
@@ -39,110 +42,216 @@ OUTPUT_FLAGS = (
     "--out-file",
     "--output-file",
 )
-REDIRECTIONS = (">", ">>", "1>", "2>")
-# Subagents edit no file here outside a worktree; ixdar-tickets changes go through generate_board.py.
-SUBAGENT_WRITE_REPOS = ("Ixdar", "cromwell_movie", "ai-workspace", "autofix", "ixdar-tickets", "obsidian")
-# Repos a subagent may not run commands from (ai-workspace and ixdar-tickets host ixd and generate_board).
+WRITE_REPOS = ("Ixdar", "cromwell_movie", "ai-workspace", "autofix")
+SUBAGENT_WRITE_REPOS = WRITE_REPOS + ("ixdar-tickets", "obsidian")
 SUBAGENT_CWD_REPOS = ("Ixdar", "cromwell_movie", "autofix")
-SUBAGENT_REFUSAL = "Blocked by the ai-workspace main_checkout_guard hook: only the coordinating session changes a main checkout; "
-SUBAGENT_ADVICE = (
-    "Work in the ticket's worktree (`ixd wt status <ticket>` names it) and cd into it before running "
-    "anything; tickets change through generate_board.py. If the change belongs in a main checkout, report it "
-    "to the coordinator instead."
-)
 ADVICE = (
-    "Agents work in the ticket's worktree: put a render, screenshot or export under its tmp/ "
-    "(and an asset in the part's folder there). A main checkout holds only the user's own work."
+    "Use ixd wt status <ticket> to find the linked checkout for this repository. "
+    "If it has none, create a ticket worktree with ixd wt new <ticket>. "
+    "Change tickets through generate_board.py."
 )
-
-
-def written_paths(event):
-    """The paths a tool call is about to write, as far as they can be read.
-
-    :param event: the hook event
-    :return: path strings: a Write's ``file_path``, or a shell command's redirection and output-flag targets
-    """
-    tool_input = event.get("tool_input") or {}
-    if isinstance(tool_input.get("file_path"), str):
-        return [tool_input["file_path"]]
-    found = []
-    for segment in split_segments(command_of(event)):
-        tokens = tokenize(segment)
-        for index, token in enumerate(tokens[:-1]):
-            if token in REDIRECTIONS or token in OUTPUT_FLAGS:
-                found.append(tokens[index + 1])
-            elif token.startswith("--") and "=" in token and token.split("=")[0] in OUTPUT_FLAGS:
-                found.append(token.split("=", 1)[1])
-    return found
+VARIABLE = re.compile(r"\$(?:\{(\w+)\}|(\w+))")
+REDIRECT = re.compile(r"(?<![\\>])(?:(?<!\S)\d+|&)?>>?(?![>&(])")
+REDIRECT_WORD = "\0"
 
 
 def windows_path(raw, base):
-    """An absolute path for a raw path string, reading Git Bash's /c/... form."""
-    text = str(raw).replace("\\", "/")
+    """Resolve shell paths, including Git Bash drive names."""
+    text = os.path.expanduser(raw.replace("\\", "/"))
     msys = re.match(r"^/([A-Za-z])/(.*)$", text)
     path = Path(f"{msys.group(1)}:/{msys.group(2)}") if msys else Path(text)
-    return path if path.is_absolute() else Path(base) / path
+    return path if path.is_absolute() else base / path
 
 
 def main_checkout_of(path, repos):
-    """The repo among ``repos`` whose main checkout holds ``path`` (outside its worktrees), or None."""
-    resolved = path.resolve()
+    """Recognize linked checkouts by their Git file, not just a worktrees directory name."""
     for repo in repos:
         main = paths.repo_path(repo).resolve()
-        if resolved == main or main in resolved.parents:
-            if not any(resolved.is_relative_to(main / folder) for folder in paths.WORKTREE_DIRS):
-                return repo
+        if not path.is_relative_to(main):
+            continue
+        for folder in paths.WORKTREE_DIRS:
+            root = main / folder
+            if path.is_relative_to(root):
+                parts = path.relative_to(root).parts
+                if parts and (root / parts[0] / ".git").is_file():
+                    return None
+        return repo
     return None
 
 
-def refuse_subagent(event):
-    """PreToolUse: a subagent never writes into, or runs commands from, a main checkout.
+def check_target(path, repos):
+    # A write can follow a symlink, while a rename or deletion changes the link itself.
+    for target in (path.parent.resolve() / path.name, path.resolve()):
+        repo = main_checkout_of(target, repos)
+        if repo:
+            block(f"Blocked by main_checkout_guard: {target} is in the main checkout of {repo}. {ADVICE}")
 
-    Only the coordinating session changes the main checkouts. A subagent (an event carrying
-    ``agent_id``) is refused an edit of any file in a main checkout, a shell redirection or output
-    flag aimed into one, and any command whose working directory is the main checkout of Ixdar or
-    cromwell_movie, where a relative output path would land.
-    """
-    if not event.get("agent_id"):
+
+def shell_words(segment):
+    """Separate redirections even without whitespace, keeping quoted operators literal."""
+    masked = strip_quoted_spans(segment)
+    for match in reversed(list(REDIRECT.finditer(masked))):
+        start, end = match.span()
+        segment = segment[:start] + f" {REDIRECT_WORD} " + segment[end:]
+    return tokenize(segment)
+
+
+VALUE_OPTIONS = {
+    "touch": ("-r", "--reference", "-t", "-d", "--date"),
+    "mkdir": ("-m", "--mode"),
+    "truncate": ("-r", "--reference", "-s", "--size"),
+    "install": ("-m", "--mode", "-o", "--owner", "-g", "--group"),
+}
+COPY_COMMANDS = ("cp", "mv", "ln", "install")
+FILE_COMMANDS = ("touch", "mkdir", "rmdir", "rm", "unlink", "truncate", "chmod", "chown")
+POWERSHELL = (
+    "set-content",
+    "add-content",
+    "out-file",
+    "tee-object",
+    "remove-item",
+    "new-item",
+    "move-item",
+    "copy-item",
+    "rename-item",
+)
+
+
+def file_targets(program, args):
+    """Moves mutate both ends. Copies only write their destination."""
+    operands = []
+    destination = None
+    arguments = iter(args)
+    for arg in arguments:
+        if arg == "--":
+            operands.extend(arguments)
+            break
+        if program in COPY_COMMANDS and arg in ("-t", "--target-directory"):
+            destination = next(arguments, None)
+        elif program in COPY_COMMANDS and arg.startswith("--target-directory="):
+            destination = arg.split("=", 1)[1]
+        elif program in COPY_COMMANDS and arg.startswith("-t") and len(arg) > 2:
+            destination = arg[2:]
+        elif arg in VALUE_OPTIONS.get(program, ()) or arg in ("-S", "--suffix"):
+            next(arguments, None)
+        elif not arg.startswith("-"):
+            operands.append(arg)
+    if destination:
+        yield destination
+    if program in ("chmod", "chown"):
+        yield from operands[1:]
+    elif program in FILE_COMMANDS or program == "mv" or (program == "install" and "-d" in args):
+        yield from operands
+    elif operands and not destination:
+        yield "." if program == "ln" and len(operands) == 1 else operands[-1]
+
+
+def command_targets(words):
+    """Recognize file operations and explicit tool output switches."""
+    program = program_name(words).lower().removesuffix(".exe")
+    args = arguments_after_program(words)
+    if program in COPY_COMMANDS or program in FILE_COMMANDS:
+        yield from file_targets(program, args)
         return
-    cwd = Path(event.get("cwd") or ".")
-    tool_input = event.get("tool_input") or {}
-    for key in ("file_path", "notebook_path"):
-        if isinstance(tool_input.get(key), str):
-            repo = main_checkout_of(windows_path(tool_input[key], cwd), SUBAGENT_WRITE_REPOS)
-            if repo:
-                block(
-                    f"{SUBAGENT_REFUSAL}{tool_input[key]} is in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}"
-                )
-    for segment in split_segments(command_of(event)):
-        tokens = tokenize(segment)
-        if len(tokens) >= 2 and tokens[0] in ("cd", "pushd"):
-            cwd = windows_path(tokens[1], cwd)
-        elif tokens:
-            repo = main_checkout_of(cwd, SUBAGENT_CWD_REPOS)
-            if repo:
-                block(
-                    f"{SUBAGENT_REFUSAL}`{segment.strip()}` runs in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}"
-                )
-        for raw in written_paths({"tool_input": {"command": segment}}):
-            repo = main_checkout_of(windows_path(raw, cwd), SUBAGENT_WRITE_REPOS)
-            if repo:
-                block(f"{SUBAGENT_REFUSAL}{raw} is in the main checkout of {repo}.\n\n{SUBAGENT_ADVICE}")
+    if program in POWERSHELL:
+        paths = (
+            ("-destination",)
+            if program == "copy-item"
+            else ("-path", "-literalpath", "-filepath", "-destination", "-newname")
+        )
+        for flag, value in zip(args, args[1:]):
+            if flag.lower() in paths:
+                yield value
+        if args and not args[0].startswith("-"):
+            if program != "copy-item":
+                yield args[0]
+            if (
+                program in ("move-item", "copy-item", "rename-item")
+                and len(args) > 1
+                and not args[1].startswith("-")
+            ):
+                yield args[1]
+        return
+    yield from in_place_editor_targets(words) or ()
+    yield from tee_targets(words) or ()
+    for index, token in enumerate(args):
+        if token == "--":
+            break
+        flag, equal, value = token.partition("=")
+        if flag == "-o" and program in ("rg", "grep", "egrep", "git", "ps", "find", "ls", "ssh", "test"):
+            continue
+        if flag in OUTPUT_FLAGS:
+            if equal:
+                yield value
+            elif index + 1 < len(args):
+                yield args[index + 1]
 
 
 def refuse_write(event):
-    """PreToolUse: block a write of an artifact into a main checkout."""
-    refuse_subagent(event)
-    base = Path(event.get("cwd") or ".")
-    for raw in written_paths(event):
-        candidate = Path(raw.replace("\\", "/"))
-        target = candidate if candidate.is_absolute() else base / candidate
-        repo = checkout_guard.main_checkout_target(target)
-        if repo is not None:
-            block(
-                f"Blocked by the ai-workspace main_checkout_guard hook: {raw} is a render or export inside "
-                f"the main checkout of {repo}.\n\n{ADVICE}"
-            )
+    """Check edit paths and statically visible shell targets before the tool runs."""
+    subagent = event.get("agent_id")
+    repos = SUBAGENT_WRITE_REPOS if subagent else WRITE_REPOS
+    cwd = Path(event.get("cwd") or ".").resolve()
+    data = event.get("tool_input") or {}
+    for key in ("file_path", "notebook_path"):
+        if isinstance(data.get(key), str):
+            check_target(windows_path(data[key], cwd), repos)
+    for raw in data.get("file_paths", ()):
+        check_target(windows_path(raw, cwd), repos)
+
+    variables = {"HOME": str(Path.home()), "REPO_HOME": str(paths.repo_home())}
+    stack = []
+    command, bodies = strip_heredoc_bodies(command_of(event))
+    pending = iter(bodies)
+    for segment in split_segments(command):
+        variables["PWD"] = str(cwd)
+        words = []
+        redirect = False
+        for word in shell_words(segment):
+            word = VARIABLE.sub(lambda m: variables.get(m[1] or m[2], m[0]), word)
+            if redirect:
+                check_target(windows_path(word, cwd), repos)
+                redirect = False
+            elif word == REDIRECT_WORD:
+                redirect = True
+            elif not words and re.match(r"^\w+=", word):
+                key, value = word.split("=", 1)
+                variables[key] = value
+            else:
+                words.append(word)
+        if not words:
+            continue
+        program = program_name(words)
+        for _ in HEREDOC_START.finditer(segment):
+            _, body = next(pending, ("", ""))
+            if program in ("bash", "sh", "zsh"):
+                refuse_write({**event, "cwd": str(cwd), "tool_input": {"command": body}})
+            elif program == "apply_patch":
+                for line in body.splitlines():
+                    if header := PATCH_HEADER.match(line):
+                        check_target(windows_path(header[1].strip(), cwd), repos)
+        if words[0].lower() in ("cd", "pushd", "set-location"):
+            if words[0] == "pushd":
+                stack.append(cwd)
+            destination = words[-1] if len(words) > 1 else "~"
+            if destination == "-":
+                destination = variables.get("OLDPWD", os.environ.get("OLDPWD", "."))
+            variables["OLDPWD"] = str(cwd)
+            cwd = windows_path(destination, cwd).resolve()
+            continue
+        if words[0] == "popd" and stack:
+            cwd = stack.pop()
+            continue
+        if subagent and (repo := main_checkout_of(cwd, SUBAGENT_CWD_REPOS)):
+            block(f"Blocked by main_checkout_guard: subagent command in {repo} main checkout {cwd}. {ADVICE}")
+        if program in ("bash", "sh", "zsh"):
+            args = arguments_after_program(words)
+            for option, text in zip(args, args[1:]):
+                if option.startswith("-") and "c" in option:
+                    refuse_write({**event, "cwd": str(cwd), "tool_input": {"command": text}})
+                    break
+        for raw in command_targets(words):
+            check_target(windows_path(raw, cwd), repos)
 
 
 def report_leaks():
