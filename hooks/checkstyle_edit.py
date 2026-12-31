@@ -67,7 +67,6 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 
 HOOKS_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -77,7 +76,13 @@ sys.path.insert(1, os.path.dirname(HOOKS_DIR))
 from hook_common import block, read_event  # noqa: E402
 from ixd.paths import repo_path  # noqa: E402
 from java_reuse import suggestions as reuse_suggestions  # noqa: E402
-from method_index import added_block_reports, added_method_reports, module_root, load_index  # noqa: E402
+from method_index import (
+    changed_sources,
+    added_block_reports,
+    added_method_reports,
+    module_root,
+    load_index,
+)  # noqa: E402
 
 CACHE_DIR = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
@@ -190,7 +195,6 @@ DECLARATION_OF_TEMPLATE = (
 # POSIX extended syntax, shared by grep -E and Python: no (?:...) groups.
 CALL_OF_TEMPLATE = r"\b{0}\s*\(|::\s*{0}\b"
 
-DIFF_HUNK = re.compile(r"^@@ -\S+ \+(?P<start>\d+)(?:,(?P<count>\d+))? @@")
 
 DEPENDENCY_VERSION_TEMPLATE = r"<artifactId>{0}</artifactId>\s*<version>([^<]+)</version>"
 
@@ -395,84 +399,20 @@ def run_checkstyle(classpath, *paths, configuration=CHECKSTYLE_CONFIGURATION):
 
 
 def added_lines(path, base="HEAD"):
-    """Return line numbers added since base, or None when the file is new.
-
-    An untracked
-    file that git sees as a rename of a file the change deletes (a class moved to another package)
-    counts only the lines the move changed, so existing helpers are not reported as new.
-    """
+    """Return additions from the same rename-aware comparison as the duplicate checks."""
     directory = os.path.dirname(os.path.abspath(path))
-    try:
-        tracked = subprocess.run(
-            ["git", "-C", directory, "ls-files", "--error-unmatch", path],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if tracked.returncode != 0:
-            return moved_file_added_lines(directory, path, base)
-        diff = subprocess.run(
-            ["git", "-C", directory, "diff", "-U0", base, "--", path],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-    except (OSError, subprocess.SubprocessError):
-        return set()
-    return hunk_lines(diff.stdout.splitlines())
-
-
-def moved_file_added_lines(directory, path, base):
-    """The added lines of an untracked file that is a rename, or None when it is genuinely new.
-
-    The working tree is staged into a scratch index so the real index is untouched, then diffed
-    against the base with rename detection.
-    """
-    toplevel = subprocess.run(
-        ["git", "-C", directory, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+    root = subprocess.run(
+        ["git", "-C", directory, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True
     ).stdout.strip()
-    relative = os.path.relpath(os.path.abspath(path), toplevel)
-    with tempfile.TemporaryDirectory() as scratch:
-        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index")}
-        for step in (["read-tree", "HEAD"], ["add", "-A", "--", "*.java"]):
-            subprocess.run(["git", "-C", toplevel, *step], env=env, capture_output=True, check=False)
-        diff = subprocess.run(
-            ["git", "-C", toplevel, "diff", "--cached", "-M", "--no-prefix", "-U0", base, "--", "*.java"],
-            env=env,
-            capture_output=True,
-            text=True,
-            check=False,
-        ).stdout.splitlines()
-    section = []
-    for raw in diff:
-        if raw.startswith("diff --git "):
-            if section and f"rename to {relative}" in section:
-                return hunk_lines(section)
-            section = []
-        section.append(raw)
-    if section and f"rename to {relative}" in section:
-        return hunk_lines(section)
-    return None
+    return changed_sources(root, base).get(os.path.abspath(path), set())
 
 
-def hunk_lines(diff_lines):
-    """The new-file line numbers covered by the hunks of a ``-U0`` diff."""
-    lines = set()
-    for raw in diff_lines:
-        match = DIFF_HUNK.match(raw)
-        if match:
-            start = int(match.group("start"))
-            count = int(match.group("count") or 1)
-            lines.update(range(start, start + count))
-    return lines
-
-
-def new_method_violations(classpath, path, base="HEAD"):
+def new_method_violations(classpath, path, base="HEAD", changes=None):
     """Return incremental Checkstyle violations on lines this change adds."""
-    return batch_method_violations(classpath, [path], base)[path]
+    return batch_method_violations(classpath, [path], base, changes)[path]
 
 
-def batch_method_violations(classpath, paths, base="HEAD"):
+def batch_method_violations(classpath, paths, base="HEAD", changes=None):
     """Run one incremental audit and filter each file against its own diff."""
     if not paths:
         return {}
@@ -493,15 +433,15 @@ def batch_method_violations(classpath, paths, base="HEAD"):
         if path is None:
             raise ClasspathUnavailable(f"cannot attribute Checkstyle diagnostic: {body}")
         flagged[path].append(os.path.basename(path) + location[2])
-    return {path: filter_method_violations(path, lines, base) for path, lines in flagged.items()}
+    return {path: filter_method_violations(path, lines, base, changes) for path, lines in flagged.items()}
 
 
-def filter_method_violations(path, flagged, base):
+def filter_method_violations(path, flagged, base, changes=None):
     """Keep findings applicable to the source type and added lines."""
     if not flagged:
         return []
     main_source = MAIN_SOURCE_SEGMENT in os.path.abspath(path)
-    added = added_lines(path, base)
+    added = added_lines(path, base) if changes is None else changes[path]
     reports = []
     for line in flagged:
         position = VIOLATION_POSITION.match(line)
@@ -522,7 +462,7 @@ def filter_method_violations(path, flagged, base):
     return reports
 
 
-def public_single_caller_violations(root, path, base="HEAD"):
+def public_single_caller_violations(root, path, base="HEAD", changes=None):
     """Returns the public methods this change adds that main code calls from one place or none."""
     if MAIN_SOURCE_SEGMENT not in os.path.abspath(path):
         return []
@@ -531,7 +471,7 @@ def public_single_caller_violations(root, path, base="HEAD"):
             source = handle.read().splitlines()
     except OSError:
         return []
-    added = added_lines(path, base)
+    added = added_lines(path, base) if changes is None else changes[path]
     candidates = []
     for number, line in enumerate(source, start=1):
         if added is not None and number not in added:
@@ -605,24 +545,24 @@ def public_single_caller_violations(root, path, base="HEAD"):
     return reports
 
 
-def duplicate_helper_violations(path, index=None):
+def duplicate_helper_violations(path, index=None, changes=None):
     """Returns the "did you mean" reports for main-source methods this change adds, and the
     DuplicateBlock reports for blocks it adds to a main or test source."""
-    added = added_lines(path)
-    blocks = added_block_reports(path, added, index)
+    added = added_lines(path) if changes is None else changes[path]
+    blocks = added_block_reports(path, added, index, changes)
     if MAIN_SOURCE_SEGMENT not in os.path.abspath(path):
         return blocks
     return added_method_reports(path, added, index) + blocks
 
 
-def comment_violations(path, base="HEAD"):
+def comment_violations(path, base="HEAD", changes=None):
     """Returns the // comments this change adds, named by whether they sit in a method body."""
     try:
         with open(path, encoding="utf-8") as handle:
             source = handle.read().splitlines()
     except OSError:
         return []
-    added = added_lines(path, base)
+    added = added_lines(path, base) if changes is None else changes[path]
     name = os.path.basename(path)
     type_bodies = []
     pending = ""
@@ -706,6 +646,7 @@ def main():
     path = edited_file(event)
     if not path or not path.endswith(".java") or not os.path.isfile(path):
         return 0
+    path = os.path.abspath(path)
     root, pom_text = find_ixdar_root(path)
     if root is None:
         return 0
@@ -714,11 +655,13 @@ def main():
         violations = violation_lines(run_checkstyle(classpath, path), path)
         main_root = module_root(path)
         index = load_index(main_root) if main_root else None
+        changes = changed_sources(root)
+        changes.setdefault(path, set())
         methods = (
-            new_method_violations(classpath, path)
-            + public_single_caller_violations(root, path)
-            + comment_violations(path)
-            + duplicate_helper_violations(path, index)
+            new_method_violations(classpath, path, changes=changes)
+            + public_single_caller_violations(root, path, changes=changes)
+            + comment_violations(path, changes=changes)
+            + duplicate_helper_violations(path, index, changes)
         )
     except ClasspathUnavailable as error:
         if already_warned(event):

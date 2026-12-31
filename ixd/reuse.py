@@ -149,8 +149,9 @@ def java_reports(path):
 
     indexes = {}
     start = proposal_start(path)
-    reports = method_index.diff_reports(str(path), indexes, start)
-    changed = sorted(method_index.changed_sources(str(path), start))
+    changes = method_index.changed_sources(str(path), start)
+    reports = method_index.diff_reports(str(path), indexes, start, changes)
+    changed = sorted(changes)
     for suggestion in java_reuse.suggestions(changed, indexes=indexes):
         print(f"  advisory: {suggestion}")
     classpaths = {}
@@ -168,10 +169,10 @@ def java_reports(path):
         batches.setdefault(classpaths[root], []).append(source)
     methods = {}
     for classpath, sources in batches.items():
-        methods.update(checkstyle_edit.batch_method_violations(classpath, sources, start))
+        methods.update(checkstyle_edit.batch_method_violations(classpath, sources, start, changes))
     # Preserve the sorted source order even when classpaths interleave.
     for source, root in roots.items():
         reports.extend(methods[source])
-        reports.extend(checkstyle_edit.public_single_caller_violations(root, source, start))
-        reports.extend(checkstyle_edit.comment_violations(source, start))
+        reports.extend(checkstyle_edit.public_single_caller_violations(root, source, start, changes))
+        reports.extend(checkstyle_edit.comment_violations(source, start, changes))
     return reports

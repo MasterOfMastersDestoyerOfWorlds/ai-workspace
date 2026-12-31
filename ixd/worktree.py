@@ -47,9 +47,9 @@ LAUNCH_VM_ARGS = (
     "-XX:+IgnoreUnrecognizedVMOptions -XstartOnFirstThread "
     "-Dsun.awt.noerasebackground=true -Dorg.lwjgl.util.DebugLoader=true"
 )
-LAUNCH_MAIN_CLASS = "ixdar.canvas.IxdarWindow"
+LAUNCH_MAIN_CLASS = "ixdar.platform.gl.lwjgl.IxdarWindow"
 # What marks the module a scene launches from and the one it runs in, for either Ixdar layout.
-LAUNCH_MAIN_SOURCE = "src/main/java/ixdar/canvas/IxdarWindow.java"
+LAUNCH_MAIN_SOURCE = "src/main/java/ixdar/platform/gl/lwjgl/IxdarWindow.java"
 SCENE_RESOURCES = "src/main/resources/glsl"
 LEGACY_APP_MODULE = "ixdar-app"
 # Ixdar's own script that points .profiler/libasyncProfiler at the installed async-profiler.
@@ -900,7 +900,7 @@ def module_holding(worktree, relative):
     and the main checkout run this same code, so launch entries find their modules by content.
 
     :param worktree: the worktree directory
-    :param relative: a path inside a module, such as ``src/main/java/ixdar/canvas/IxdarWindow.java``
+    :param relative: a path inside a module, such as ``src/main/java/ixdar/platform/gl/lwjgl/IxdarWindow.java``
     :return: the module directory's name, or None when no module holds it
     """
     for pom in sorted(worktree.glob("*/pom.xml")):

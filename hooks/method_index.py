@@ -49,7 +49,9 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
 import zlib
+from difflib import SequenceMatcher
 
 CACHE_DIR = os.path.join(
     os.environ.get("XDG_CACHE_HOME") or os.path.expanduser("~/.cache"),
@@ -1137,36 +1139,87 @@ def block_report_lines(clones):
     return reports
 
 
-def changed_sources(module, base="HEAD"):
-    """The Java files the diff from base touches under a module, each with its added
-    lines (None for an untracked file)."""
+def changed_sources(module, base="HEAD", *, probe=False):
+    """Compare tracked and untracked Java together so Git can pair moves before checking additions."""
+    module = os.path.abspath(module)
+    with tempfile.TemporaryDirectory() as scratch:
+        env = {**os.environ, "GIT_INDEX_FILE": os.path.join(scratch, "index")}
+
+        def git(*args):
+            return subprocess.run(
+                ["git", "-C", module, *args], env=env, capture_output=True, text=True, check=True
+            ).stdout
+
+        git("read-tree", "HEAD")
+        if git("ls-files", "--cached", "--others", "--exclude-standard", "--", "*.java"):
+            git("add", "-A", "--", "*.java")
+        diff = git(
+            "-c",
+            "core.quotePath=false",
+            "diff",
+            "--cached",
+            "--relative",
+            "--no-prefix",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "-M",
+            "-U0",
+            base,
+            "--",
+            "*.java",
+        )
+    return java_additions(module, diff, probe=probe)
+
+
+def java_additions(module, diff, *, probe=False):
+    """Ignore only substitutions supported by matching type declarations in this proposal."""
     found = {}
-    diff = subprocess.run(
-        ["git", "-C", module, "diff", "--no-renames", "-U0", "--relative", base, "--", "*.java"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    untracked = subprocess.run(
-        ["git", "-C", module, "ls-files", "--others", "--exclude-standard", "--", "*.java"],
-        capture_output=True,
-        text=True,
-        check=True,
-    ).stdout.splitlines()
-    current = None
-    for raw in diff:
-        if raw.startswith("+++ "):
-            name = raw[4:].strip()
-            current = None if name == "/dev/null" else os.path.join(module, name[2:])
-            if current is not None:
-                found[os.path.normpath(current)] = set()
+    hunks = []
+    renames = {}
+    declaration = re.compile(
+        r"^\s*(?:(?:public|protected|private|static|abstract|final|sealed)\s+)*(?:class|enum|interface|record)\s+([A-Z][\w$]*)\b"
+    )
+    for section in re.split(r"^diff --git ", diff, flags=re.M)[1:]:
+        header, *changes = re.split(r"(?=^@@ -)", section, flags=re.M)
+        name = re.search(r"^(?:rename to |\+\+\+ )(.+)$", header, re.M)
+        if not name or name[1] == "/dev/null":
             continue
-        match = DIFF_HUNK.match(raw)
-        if match and current is not None:
-            start = int(match.group("start"))
-            found[os.path.normpath(current)].update(range(start, start + int(match.group("count") or 1)))
-    for name in untracked:
-        found[os.path.normpath(os.path.join(module, name))] = None
+        path = os.path.join(module, name[1].rstrip("\t"))
+        if not probe and "\nnew file mode " in header:
+            found[path] = None
+            continue
+        found[path] = set()
+        for change in changes:
+            heading, *lines = change.splitlines()
+            start = int(DIFF_HUNK.match(heading)["start"])
+            before = [line[1:] for line in lines if line.startswith("-")]
+            after = [line[1:] for line in lines if line.startswith("+")]
+            hunks.append((path, start, before, after))
+            old = {match[1].lower(): match[1] for line in before if (match := declaration.match(line))}
+            for line in after:
+                match = declaration.match(line)
+                if match and (previous := old.get(match[1].lower())) and previous != match[1]:
+                    renames[previous] = match[1]
+
+    def renamed(token):
+        if token.lastgroup == "ident":
+            return renames.get(token[0], token[0])
+        return token[0]
+
+    for path, start, before, after in hunks:
+        if probe and not after:
+            found[path].update((start, start + 1))
+            continue
+        if not renames or not before:
+            found[path].update(range(start, start + len(after)))
+            continue
+        original = [TOKEN.sub(renamed, line) for line in before]
+        for op, _, _, first, end in SequenceMatcher(None, original, after, autojunk=False).get_opcodes():
+            if probe and op == "delete":
+                found[path].update((start + first - 1, start + first))
+            elif op != "equal":
+                found[path].update(range(start + first, start + end))
     return found
 
 
@@ -1179,7 +1232,7 @@ def block_targets(index, module, main_root, extra):
     return targets
 
 
-def added_block_reports(path, added, index=None):
+def added_block_reports(path, added, index=None, changes=None):
     """The DuplicateBlock reports for blocks the change adds to one main or test source.
 
     The added code is checked against its own file, the change's other files and every body of
@@ -1195,7 +1248,11 @@ def added_block_reports(path, added, index=None):
         return []
     label = source_label(module, main_root, path)
     extra = {os.path.normpath(os.path.abspath(path)): parsed}
-    changed = changed_sources(module)
+    changed = (
+        changed_sources(module)
+        if changes is None
+        else [source for source in changes if source.startswith(module + os.sep)]
+    )
     for other in changed:
         if other not in extra and not other.startswith(main_root + os.sep) and os.path.isfile(other):
             other_parsed = read_source(other, False)
@@ -1208,11 +1265,13 @@ def added_block_reports(path, added, index=None):
     return block_report_lines(block_clones(queries, targets, print_lookup(wanted, targets), change))
 
 
-def diff_reports(checkout, indexes=None, base="HEAD"):
+def diff_reports(checkout, indexes=None, base="HEAD", changes=None):
     """Every DuplicateHelper and DuplicateBlock report on the lines a checkout's diff adds."""
     reports = []
     by_module = {}
-    for path, added in changed_sources(checkout, base).items():
+    if changes is None:
+        changes = changed_sources(checkout, base)
+    for path, added in changes.items():
         located = module_of(path)
         if located is not None and os.path.isfile(path):
             by_module.setdefault(located, {})[path] = added

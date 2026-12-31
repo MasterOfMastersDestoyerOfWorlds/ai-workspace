@@ -26,6 +26,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 import time
 import uuid
 from contextlib import nullcontext
@@ -54,25 +55,20 @@ LAMBDA_HOSTS = {"new": "<init>", "static": "<clinit>"}
 def changed_java_lines(path, base):
     """The changed line numbers of each ``src/main/java`` file of the worktree's diff.
 
-    Added and modified lines count; a deletion counts as the lines on either side of it.
+    Use the Java checker’s rename-aware additions and both sides of each deletion.
 
     :param path: the worktree directory
     :param base: the branch or commit the change is read against
     :return: ``{(module dir, package path of the source): sorted lines}``
     """
-    _, diff = worktree.change_diff(path, base)
+    if str(reuse.HOOKS) not in sys.path:
+        sys.path.insert(0, str(reuse.HOOKS))
+    from method_index import changed_sources
+
     lines = {}
-    for header, hunks in worktree.sections_of(diff):
-        target = next((line[6:] for line in header if line.startswith("+++ b/")), None)
-        found = JAVA_SOURCE.match(target or "")
-        if not found:
-            continue
-        touched = set()
-        for hunk in hunks:
-            start = worktree.HUNK_HEADER.match(hunk[0])
-            first, count = int(start.group(3)), int(start.group(4) or 1)
-            touched |= set(range(first, first + count)) if count else {first, first + 1}
-        if touched:
+    for target, touched in changed_sources(path, worktree.change_start(path, base), probe=True).items():
+        found = JAVA_SOURCE.match(Path(target).relative_to(path).as_posix())
+        if found and touched:
             lines[(found.group("module").rstrip("/"), found.group("source"))] = sorted(touched)
     return lines
 
