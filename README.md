@@ -125,6 +125,9 @@ uv run black ixd hooks
 | [`ixd agent sync`](#ixd-agent-sync) | Refresh Claude and Codex skill entry points from skills/. |
 | [`ixd board`](#ixd-board) | Regenerate BOARD.md from the ticket store and open it in the browser as a page. |
 | [`ixd compare`](#ixd-compare) | Write tmp/<ID>-compare-<n>.png for a film ticket: each reference on the left, the part's render on the right. |
+| [`ixd config list`](#ixd-config-list) | Show effective destinations for Ixdar builds and unit tests. |
+| [`ixd config set`](#ixd-config-set) | Choose a trusted SSH host for Ixdar verification on this machine. |
+| [`ixd config unset`](#ixd-config-unset) | Remove a saved execution preference. |
 | [`ixd docs`](#ixd-docs) | Write the command reference into README.md and HELP.md from the docstrings. |
 | [`ixd land`](#ixd-land) | Merge a worktree's change into the main branch and clean up after it. |
 | [`ixd ninfer`](#ixd-ninfer) | Start ninfer in the Windows box's WSL distro and make sure pi's models.json points at it. |
@@ -226,6 +229,51 @@ comparison newer than ``source.glb``; ``ixd review`` shows these images first.
 | `--part` | — | the part whose preview is the render, defaulting to the first part the change touches |
 | `--render` | — | an image to use as the render instead of a part's ``preview.png``, for a whole object such as the Abbey whose parts live under ``assets/westminster/``; a path in the worktree or absolute |
 
+## config
+
+### ixd config list
+
+Show effective destinations for Ixdar builds and unit tests.
+
+```
+ixd config list
+```
+
+Flags override IXD_BUILD_HOST and IXD_TEST_HOST, then saved preferences. Both default to local.
+
+### ixd config set
+
+Choose a trusted SSH host for Ixdar verification on this machine.
+
+```
+ixd config set KEY HOST
+```
+
+Use ixd config set build-host studio for compilation and TeaVM or ixd config set test-host studio
+for the Maven test reactor. Use --build-host local or --test-host local for one invocation.
+Provision the host with ixd setup first. Both ends need rsync and SSH with key authentication.
+The Unix host needs Python 3.9+, Maven with JDK 25, uv and the matching autofix artifact.
+One job runs per remote user at a time. Source caches live under ~/.cache/ixd/jobs.
+Logs and returned reports are under the checkout's tmp and module targets.
+Scene preferences and local benchmark timing are independent.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| KEY `build-host` \| `test-host` | required | build-host or test-host |
+| HOST | required | SSH alias, user@host or local |
+
+### ixd config unset
+
+Remove a saved execution preference.
+
+```
+ixd config unset KEY
+```
+
+| argument | default | meaning |
+| --- | --- | --- |
+| KEY `build-host` \| `test-host` | required | build-host or test-host |
+
 ## docs
 
 ### ixd docs
@@ -252,7 +300,7 @@ writes nothing, while any command's help runs past 10 lines.
 Merge a worktree's change into the main branch and clean up after it.
 
 ```
-ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run]
+ixd land [WORKTREE_NAME] [--message MESSAGE] [--body BODY] [--keep-launch] [--keep-worktree] [--no-build] [--no-mark] [--force] [--folded-into FOLDED-INTO] [--dry-run] [--build-host BUILD-HOST] [--test-host TEST-HOST]
 ```
 
 Sync onto the main branch, strip the ticket-named launch.json entries, squash into one commit,
@@ -276,6 +324,8 @@ Resolve sync conflicts and rerun to finish. Stacked worktrees require ``--force`
 | `--force` | off | land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE |
 | `--folded-into` | — | the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing |
 | `--dry-run` | off | print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing |
+| `--build-host` | — | SSH host or local for the Ixdar rebuild |
+| `--test-host` | — | SSH host or local for combined Ixdar verification |
 
 ## ninfer
 
@@ -508,7 +558,7 @@ commits and no history to read.
 After the conflict markers are gone, finish the interrupted sync.
 
 ```
-ixd wt continue [WORKTREE_NAME]
+ixd wt continue [WORKTREE_NAME] [--build-host BUILD-HOST]
 ```
 
 Refuses while any tracked file outside tmp/ still holds a marker, and refuses when a file git
@@ -518,13 +568,14 @@ refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 | argument | default | meaning |
 | --- | --- | --- |
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
+| `--build-host` | — | SSH host or local for Ixdar compilation |
 
 ### ixd wt done
 
 Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
 ```
-ixd wt done [WORKTREE_NAME] [--fresh-baseline]
+ixd wt done [WORKTREE_NAME] [--fresh-baseline] [--build-host BUILD-HOST] [--test-host TEST-HOST]
 ```
 
 Reject Blender files, scripts, Python geometry helpers and images except Ixdar's generated
@@ -540,6 +591,8 @@ Check launch coverage, tmp/ evidence for non-Maven repos and autofix's own fixtu
 | --- | --- | --- |
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--fresh-baseline` | off | run master's side of the benchmarks again, ignoring the recorded baselines |
+| `--build-host` | — | SSH host or local for compilation and TeaVM |
+| `--test-host` | — | SSH host or local for the full unit suite and extra selectors |
 
 ### ixd wt export
 
@@ -910,7 +963,7 @@ each paper the ticket names. A ticket's worktrees in other repositories are on a
 Rebase local commits onto the current base and keep loose edits uncommitted.
 
 ```
-ixd wt sync [WORKTREE_NAME] [--base BASE] [--carry-base]
+ixd wt sync [WORKTREE_NAME] [--base BASE] [--carry-base] [--build-host BUILD-HOST]
 ```
 
 Only loose edits are parked temporarily. If a conflict stops the rebase, resolve the listed
@@ -925,6 +978,7 @@ classes or registries older than the source; a failed build leaves the sync in p
 | WORKTREE_NAME | — | worktree path or bare name, defaulting to the one holding the current directory |
 | `--base` | — | stack this worktree on that worktree branch from now on (only its own change moves), or the main branch to unstack it |
 | `--carry-base` | off | unstack onto the main branch with the base's commits in this change, base left as it was; an aborted run stays unstacked |
+| `--build-host` | — | SSH host or local for Ixdar compilation |
 
 ### ixd wt watertight
 

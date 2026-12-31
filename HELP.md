@@ -14,6 +14,7 @@ positional arguments:
               browser as a page.
     compare   Write tmp/<ID>-compare-<n>.png for a film ticket: each reference
               on the left, the part's render on the right.
+    config    list, set, unset
     docs      Write the command reference into README.md and HELP.md from the
               docstrings.
     land      Merge a worktree's change into the main branch and clean up
@@ -117,6 +118,68 @@ options:
                    parts live under ``assets/westminster/``; a path in the
                    worktree or absolute
 ```
+## ixd config
+```
+usage: ixd config [-h] subcommand ...
+
+config: list, set, unset
+
+positional arguments:
+  subcommand
+    list      Show effective destinations for Ixdar builds and unit tests.
+    set       Choose a trusted SSH host for Ixdar verification on this
+              machine.
+    unset     Remove a saved execution preference.
+
+options:
+  -h, --help  show this help message and exit
+```
+### ixd config list
+```
+usage: ixd config list [-h]
+
+Show effective destinations for Ixdar builds and unit tests.
+
+Flags override IXD_BUILD_HOST and IXD_TEST_HOST, then saved preferences. Both default to local.
+
+options:
+  -h, --help  show this help message and exit
+```
+### ixd config set
+```
+usage: ixd config set [-h] {build-host,test-host} host
+
+Choose a trusted SSH host for Ixdar verification on this machine.
+
+Use ixd config set build-host studio for compilation and TeaVM or ixd config set test-host studio
+for the Maven test reactor. Use --build-host local or --test-host local for one invocation.
+Provision the host with ixd setup first. Both ends need rsync and SSH with key authentication.
+The Unix host needs Python 3.9+, Maven with JDK 25, uv and the matching autofix artifact.
+One job runs per remote user at a time. Source caches live under ~/.cache/ixd/jobs.
+Logs and returned reports are under the checkout's tmp and module targets.
+Scene preferences and local benchmark timing are independent.
+
+positional arguments:
+  {build-host,test-host}
+                        build-host or test-host
+  host                  SSH alias, user@host or local
+
+options:
+  -h, --help            show this help message and exit
+```
+### ixd config unset
+```
+usage: ixd config unset [-h] {build-host,test-host}
+
+Remove a saved execution preference.
+
+positional arguments:
+  {build-host,test-host}
+                        build-host or test-host
+
+options:
+  -h, --help            show this help message and exit
+```
 ## ixd docs
 ```
 usage: ixd docs [-h] [--check]
@@ -138,6 +201,7 @@ options:
 usage: ixd land [-h] [-m MESSAGE] [--body {none,changes,description}]
                 [--keep-launch] [--keep-worktree] [--no-build] [--no-mark]
                 [--force] [--folded-into FOLDED_INTO] [--dry-run]
+                [--build-host BUILD_HOST] [--test-host TEST_HOST]
                 [worktree_name]
 
 Merge a worktree's change into the main branch and clean up after it.
@@ -179,6 +243,10 @@ options:
   --dry-run             print per worktree the branch, distance, changed
                         files, launch entries to strip, blocking main-checkout
                         edits and the steps; change nothing
+  --build-host BUILD_HOST
+                        SSH host or local for the Ixdar rebuild
+  --test-host TEST_HOST
+                        SSH host or local for combined Ixdar verification
 ```
 ## ixd ninfer
 ```
@@ -519,7 +587,7 @@ options:
 ```
 ### ixd wt continue
 ```
-usage: ixd wt continue [-h] [worktree_name]
+usage: ixd wt continue [-h] [--build-host BUILD_HOST] [worktree_name]
 
 After the conflict markers are gone, finish the interrupted sync.
 
@@ -528,15 +596,19 @@ listed as unmerged has vanished from the working tree. Like `sync`, it then comp
 refreshes the IDE's ``target-ide/``, exiting 1 when that build fails.
 
 positional arguments:
-  worktree_name  worktree path or bare name, defaulting to the one holding the
-                 current directory
+  worktree_name         worktree path or bare name, defaulting to the one
+                        holding the current directory
 
 options:
-  -h, --help     show this help message and exit
+  -h, --help            show this help message and exit
+  --build-host BUILD_HOST
+                        SSH host or local for Ixdar compilation
 ```
 ### ixd wt done
 ```
-usage: ixd wt done [-h] [--fresh-baseline] [worktree_name]
+usage: ixd wt done [-h] [--fresh-baseline] [--build-host BUILD_HOST]
+                   [--test-host TEST_HOST]
+                   [worktree_name]
 
 Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
@@ -550,13 +622,18 @@ cases and run uncovered selectors together. Time only ticket benchmarks against 
 Check launch coverage, tmp/ evidence for non-Maven repos and autofix's own fixtures and tests.
 
 positional arguments:
-  worktree_name     worktree path or bare name, defaulting to the one holding
-                    the current directory
+  worktree_name         worktree path or bare name, defaulting to the one
+                        holding the current directory
 
 options:
-  -h, --help        show this help message and exit
-  --fresh-baseline  run master's side of the benchmarks again, ignoring the
-                    recorded baselines
+  -h, --help            show this help message and exit
+  --fresh-baseline      run master's side of the benchmarks again, ignoring
+                        the recorded baselines
+  --build-host BUILD_HOST
+                        SSH host or local for compilation and TeaVM
+  --test-host TEST_HOST
+                        SSH host or local for the full unit suite and extra
+                        selectors
 ```
 ### ixd wt export
 ```
@@ -973,7 +1050,8 @@ options:
 ```
 ### ixd wt sync
 ```
-usage: ixd wt sync [-h] [--base BASE] [--carry-base] [worktree_name]
+usage: ixd wt sync [-h] [--base BASE] [--carry-base] [--build-host BUILD_HOST]
+                   [worktree_name]
 
 Rebase local commits onto the current base and keep loose edits uncommitted.
 
@@ -985,15 +1063,19 @@ tree is compiled and Maven's classes are copied over the IDE's ``target-ide/``, 
 classes or registries older than the source; a failed build leaves the sync in place and exits 1.
 
 positional arguments:
-  worktree_name  worktree path or bare name, defaulting to the one holding the
-                 current directory
+  worktree_name         worktree path or bare name, defaulting to the one
+                        holding the current directory
 
 options:
-  -h, --help     show this help message and exit
-  --base BASE    stack this worktree on that worktree branch from now on (only
-                 its own change moves), or the main branch to unstack it
-  --carry-base   unstack onto the main branch with the base's commits in this
-                 change, base left as it was; an aborted run stays unstacked
+  -h, --help            show this help message and exit
+  --base BASE           stack this worktree on that worktree branch from now
+                        on (only its own change moves), or the main branch to
+                        unstack it
+  --carry-base          unstack onto the main branch with the base's commits
+                        in this change, base left as it was; an aborted run
+                        stays unstacked
+  --build-host BUILD_HOST
+                        SSH host or local for Ixdar compilation
 ```
 ### ixd wt watertight
 ```

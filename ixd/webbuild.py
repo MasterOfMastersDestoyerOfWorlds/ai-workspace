@@ -32,7 +32,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from . import perf, worktree
+from . import offload, perf, worktree
 
 APP_SOURCE = "ixdar-app/src/main"
 CACHE_DIR = Path.home() / ".cache" / "ixd" / "teavm-baseline"
@@ -125,20 +125,24 @@ def web_sources_changed(path, commit):
     return [name for name in perf.main_sources_changed(path, commit) if name.startswith(APP_SOURCE)]
 
 
-def build(directory, log):
+def build(directory, log, host="local"):
     """Run ``ixdar-cli teavm-build`` in a checkout and read its errors.
 
     :param directory: the checkout
     :param log: where the combined output is kept
     :return: the :class:`Build`
     """
-    result = subprocess.run(
-        worktree.resolved(COMMAND),
-        cwd=str(directory),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    result = (
+        offload.run(directory, host, "web", COMMAND)
+        if host != "local"
+        else subprocess.run(
+            worktree.resolved(COMMAND),
+            cwd=str(directory),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
     )
     output = result.stdout + result.stderr
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -148,14 +152,15 @@ def build(directory, log):
     return Build(parse_errors(text), result.returncode, "BUILD FAILURE" in text, output.strip()[-TAIL:])
 
 
-def master_errors(path, commit):
+def master_errors(path, commit, host="local"):
     """Master's web errors, from the cache or built once in the baseline checkout.
 
     :param path: the worktree, which names the repository
     :param commit: master's current commit
     :return: (the errors, "cached" or "built", seconds spent)
     """
-    cache = CACHE_DIR / f"{commit}.json"
+    cache_dir = CACHE_DIR if host == "local" else CACHE_DIR / host
+    cache = cache_dir / f"{commit}.json"
     try:
         entries = json.loads(cache.read_text(encoding="utf-8"))
         return [WebError(**entry) for entry in entries], "cached", 0.0
@@ -166,7 +171,7 @@ def master_errors(path, commit):
     with perf.BaselineLock(slot):
         perf.prepare_baseline(path, commit)
         print(f"== web build: building master {commit[:8]} once for its error set")
-        built = build(slot, slot / "tmp" / "teavm-build-master.log")
+        built = build(slot, slot / "tmp" / "teavm-build-master.log", host)
     seconds = time.monotonic() - started
     if built.broken():
         raise SystemExit(
@@ -174,7 +179,7 @@ def master_errors(path, commit):
             f"compare against (exit {built.code}); nothing marked.\n{built.tail}"
         )
     errors = built.errors
-    CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    cache_dir.mkdir(parents=True, exist_ok=True)
     cache.write_text(
         json.dumps([{"message": e.message, "frames": e.frames} for e in errors], indent=1) + "\n",
         encoding="utf-8",
@@ -199,7 +204,7 @@ def added_errors(current, master):
     return added
 
 
-def require_web_build(path, branch):
+def require_web_build(path, branch, host="local"):
     """Refuse a diff that adds a web (TeaVM) build error; skip one that cannot affect the bundle.
 
     :param path: the worktree directory
@@ -215,7 +220,7 @@ def require_web_build(path, branch):
         return
     started = time.monotonic()
     print(f"== web build: {len(touched)} file(s) under {APP_SOURCE} changed; building the web bundle")
-    built = build(path, path / "tmp" / f"{branch}-teavm-build.log")
+    built = build(path, path / "tmp" / f"{branch}-teavm-build.log", host)
     own = time.monotonic() - started
     if built.broken():
         raise SystemExit(
@@ -226,7 +231,7 @@ def require_web_build(path, branch):
     if not errors:
         print(f"== web build: 0 error(s), so master is not built to compare; the gate added {own:.0f}s")
         return
-    master, source, master_seconds = master_errors(path, commit)
+    master, source, master_seconds = master_errors(path, commit, host)
     added = added_errors(errors, master)
     total = time.monotonic() - started
     timing = (

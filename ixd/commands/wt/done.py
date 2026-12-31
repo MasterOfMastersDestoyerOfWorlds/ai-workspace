@@ -12,6 +12,7 @@ from ... import (
     diagnostics,
     ixdar_tests,
     launch_check,
+    offload,
     perf,
     proposal_files,
     review_gates,
@@ -38,6 +39,8 @@ CHANGED_FILE = re.compile(r"^diff --git a/.+? b/(?P<path>.+)$", re.MULTILINE)
 def done(
     worktree_name: Annotated[str, CliOption(positional=True)] = "",
     fresh_baseline: bool = False,
+    build_host: str = "",
+    test_host: str = "",
 ) -> int:
     """Run every gate on a worktree's change and mark its ticket REVIEW once all of them pass.
 
@@ -52,6 +55,8 @@ def done(
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param fresh_baseline: run master's side of the benchmarks again, ignoring the recorded baselines
+    :param build_host: SSH host or local for compilation and TeaVM
+    :param test_host: SSH host or local for the full unit suite and extra selectors
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
     proposal_files.require_clean_proposal(path, branch)
@@ -70,15 +75,18 @@ def done(
         return finish_without_maven(path, branch)
     if worktree.main_checkout_of(path).name == AUTOFIX_REPO:
         return finish_autofix(path, branch, main_branch)
-    build(path)
+    host = offload.destination("build-host", build_host)
+    tests = offload.destination("test-host", test_host)
+    expected = offload.fingerprint(path) if (host, tests) != ("local", "local") else None
+    build(path, host)
     require_generated_docs_current(path)
-    webbuild.require_web_build(path, branch)
+    webbuild.require_web_build(path, branch, host)
     refreshed = worktree.refresh_ide_classes(path)
     if refreshed:
         print(
             f"== IDE classes: {', '.join(module.name for module in refreshed)} target-ide/ now hold the build"
         )
-    ixdar_tests.verify(path, [branch])
+    ixdar_tests.verify(path, [branch], tests)
     perf.check(path, branch, fresh_baseline=fresh_baseline)
     entry = require_launch_entry(path, branch)
     print(f"== launch entry: {entry.get('name')} (scene {entry.get('args')})")
@@ -88,6 +96,7 @@ def done(
     for line in launch_check.check(path, branch, entry, ticket, main_branch, places):
         print(f"   {line}")
     require_scene_loaded(path, started)
+    offload.unchanged(path, expected)
     mark_review(branch, path)
     return 0
 
@@ -430,11 +439,13 @@ def require_java_checks(path):
     print("== Java methods, visibility, comments and duplication: passed")
 
 
-def build(path):
+def build(path, host="local"):
     """Compile the worktree, preferring the project's own build command over raw maven.
 
     :param path: the worktree directory
     """
+    if host != "local":
+        return offload.run(path, host, "build", worktree.BUILD_COMMAND)
     command = worktree.build_command(path)
     if command is None:
         print("== build: no pom.xml here, skipped")

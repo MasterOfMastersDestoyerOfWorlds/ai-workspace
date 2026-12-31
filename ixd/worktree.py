@@ -1270,7 +1270,7 @@ def build_command(worktree):
     return None
 
 
-def rebuild_for_ide(worktree):
+def rebuild_for_ide(worktree, build_host=""):
     """Compile a freshly synced worktree and mirror the result into the IDE's output.
 
     VS Code never runs the annotation processors (apt is off in each module's ``.settings``): it
@@ -1282,6 +1282,17 @@ def rebuild_for_ide(worktree):
     :param worktree: the worktree directory
     :return: False when the build failed (``target-ide/`` is then left as it was), else True
     """
+    from . import offload
+
+    host = (
+        offload.destination("build-host", build_host)
+        if (worktree / "ixdar-app/pom.xml").exists()
+        else "local"
+    )
+    if host != "local":
+        offload.run(worktree, host, "build", BUILD_COMMAND)
+        refresh_ide_classes(worktree)
+        return True
     command = build_command(worktree)
     if command is None:
         print("== build: no pom.xml here, skipped")

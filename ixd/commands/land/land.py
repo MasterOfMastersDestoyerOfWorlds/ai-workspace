@@ -11,7 +11,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Literal
 
-from ... import editor, events, ixdar_tests, perf_records, worktree
+from ... import editor, events, ixdar_tests, offload, perf_records, worktree
 from ...registry import CliOption, cli_command
 from ..review import review
 from ._publish import publish
@@ -33,6 +33,8 @@ def land(
     force: bool = False,
     folded_into: str = "",
     dry_run: bool = False,
+    build_host: str = "",
+    test_host: str = "",
 ) -> int:
     """Merge a worktree's change into the main branch and clean up after it.
 
@@ -55,6 +57,8 @@ def land(
     :param force: land a stacked worktree as one commit with its unlanded bases; each base is tagged folded/<name>, removed and marked DONE
     :param folded_into: the branch this worktree's work already landed inside (a base a --force land did not retire); retire it, merge nothing
     :param dry_run: print per worktree the branch, distance, changed files, launch entries to strip, blocking main-checkout edits and the steps; change nothing
+    :param build_host: SSH host or local for the Ixdar rebuild
+    :param test_host: SSH host or local for combined Ixdar verification
     """
     leftover = worktree.leftover_directory(worktree_name)
     if leftover is not None:
@@ -93,9 +97,17 @@ def land(
             items.append(begin_landing(slot_path, slot_branch, slot_main, subject, force, multiple))
     for item in items:
         with naming_repository(item.path, multiple):
-            prepare_landing(item, keep_launch)
+            prepare_landing(item, keep_launch, test_host)
+    for item in items:
+        if item.verified:
+            offload.unchanged(item.path, item.verified)
+            if (
+                worktree.changed_files(item.path)
+                or worktree.git(item.path, "rev-parse", "--short", "HEAD") != item.landed
+            ):
+                raise SystemExit("Ixdar changed after verification. Retry before landing.")
     fast_forward_all(items, multiple)
-    finish_landings(items, keep_worktree, no_mark, no_build, multiple)
+    finish_landings(items, keep_worktree, no_mark, no_build, multiple, build_host)
     print("done")
     return 0
 
@@ -113,6 +125,7 @@ class Landing:
     before: str = ""
     landed: str = ""
     pending: bool = False
+    verified: str = ""
 
 
 @contextmanager
@@ -171,7 +184,7 @@ def begin_landing(path, branch, main_branch, subject, force, multiple):
     return Landing(path, branch, main_branch, main_checkout, subject, folded)
 
 
-def prepare_landing(item, keep_launch):
+def prepare_landing(item, keep_launch, test_host=""):
     """Every step before the merge: finish a stopped sync, sync, strip launch entries, squash.
 
     A worktree with no change left is either already in the main branch, or already squashed on
@@ -207,7 +220,8 @@ def prepare_landing(item, keep_launch):
     if item.pending:
         item.landed = worktree.git(path, "rev-parse", "--short", "HEAD")
         if item.main_checkout.name == "Ixdar":
-            ixdar_tests.verify(path, [branch, *item.folded])
+            item.verified = offload.fingerprint(path)
+            ixdar_tests.verify(path, [branch, *item.folded], test_host)
 
 
 def fast_forward_all(items, multiple):
@@ -265,7 +279,7 @@ def roll_back(done):
     return "\n== " + "\n== ".join(lines) if lines else ""
 
 
-def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
+def finish_landings(items, keep_worktree, no_mark, no_build, multiple, build_host=""):
     """Remove every worktree and branch, mark the ticket DONE once, record the event, rebuild.
 
     :param items: the merged :class:`Landing` list
@@ -315,7 +329,7 @@ def finish_landings(items, keep_worktree, no_mark, no_build, multiple):
     try:
         if not no_build:
             for item in items:
-                rebuild_main_checkout(item.main_checkout)
+                rebuild_main_checkout(item.main_checkout, build_host)
         if marked:
             publish(tips)
     finally:
@@ -704,7 +718,7 @@ def mark_done_and_render(ticket_id):
     return True
 
 
-def rebuild_main_checkout(main_checkout):
+def rebuild_main_checkout(main_checkout, build_host=""):
     """Recompile the main checkout so a scene launched from it picks up the merge.
 
     :param main_checkout: the repository's main checkout
@@ -714,6 +728,12 @@ def rebuild_main_checkout(main_checkout):
     # The whole reactor: `-pl` would resolve the skipped modules from ~/.m2, which every
     # worktree shares at one version.
     command = ["mvn", "-q", "compile"]
+    if main_checkout.name == "Ixdar":
+        host = offload.destination("build-host", build_host)
+        if host != "local":
+            offload.run(main_checkout, host, "build", command)
+            worktree.refresh_ide_classes(main_checkout)
+            return
     print(f"== rebuild {main_checkout} ({' '.join(command)})")
     result = subprocess.run(
         worktree.resolved(command), cwd=str(main_checkout), capture_output=True, text=True

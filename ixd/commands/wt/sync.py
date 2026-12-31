@@ -8,7 +8,10 @@ from ...registry import CliOption, cli_command
 
 @cli_command
 def sync(
-    worktree_name: Annotated[str, CliOption(positional=True)] = "", base: str = "", carry_base: bool = False
+    worktree_name: Annotated[str, CliOption(positional=True)] = "",
+    base: str = "",
+    carry_base: bool = False,
+    build_host: str = "",
 ) -> int:
     """Rebase local commits onto the current base and keep loose edits uncommitted.
 
@@ -21,6 +24,7 @@ def sync(
 
     :param worktree_name: worktree path or bare name, defaulting to the one holding the current directory
     :param base: stack this worktree on that worktree branch from now on (only its own change moves), or the main branch to unstack it
+    :param build_host: SSH host or local for Ixdar compilation
     :param carry_base: unstack onto the main branch with the base's commits in this change, base left as it was; an aborted run stays unstacked
     """
     path, branch, main_branch = worktree.resolve_worktree(worktree_name)
@@ -47,4 +51,4 @@ def sync(
             worktree.git(path, "config", f"branch.{branch}.{worktree.BASE_KEY}", base)
         main_branch = base
     worktree.sync(path, branch, main_branch)
-    return 0 if worktree.rebuild_for_ide(path) else 1
+    return 0 if worktree.rebuild_for_ide(path, build_host) else 1
