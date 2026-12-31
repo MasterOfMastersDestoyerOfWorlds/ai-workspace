@@ -300,7 +300,8 @@ def require_imported_repairs(files):
                 expression = expression[geometry.end() : stop] if geometry else ""
             expression = re.sub(r"^\s*(?:triangulate_mesh\s*\(\s*geometry\s*=\s*)?", "", expression)
             load = re.match(r'load_mesh\s*\([^()]*?\bpath\s*=\s*"(\d+)"', expression)
-            ref = re.match(r"(\w+)\s*\.\s*geometry\b", expression)
+            # Older checkouts expose load_mesh.geometry, newer ones expose load_mesh.mesh.
+            ref = re.match(r"(\w+)\s*\.\s*(?:geometry|mesh)\b", expression)
             name = strings[int(load[1])] if load else imports.get(ref[1]) if ref else None
             if match["node"]:
                 imports[match["node"]] = name
