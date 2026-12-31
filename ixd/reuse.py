@@ -154,6 +154,8 @@ def java_reports(path):
     for suggestion in java_reuse.suggestions(changed, indexes=indexes):
         print(f"  advisory: {suggestion}")
     classpaths = {}
+    batches = {}
+    roots = {}
     for source in changed:
         if not Path(source).is_file():
             continue
@@ -162,7 +164,14 @@ def java_reports(path):
             continue
         if root not in classpaths:
             classpaths[root] = checkstyle_edit.resolve_classpath(pom)
-        reports.extend(checkstyle_edit.new_method_violations(classpaths[root], source, start))
+        roots[source] = root
+        batches.setdefault(classpaths[root], []).append(source)
+    methods = {}
+    for classpath, sources in batches.items():
+        methods.update(checkstyle_edit.batch_method_violations(classpath, sources, start))
+    # Preserve the sorted source order even when classpaths interleave.
+    for source, root in roots.items():
+        reports.extend(methods[source])
         reports.extend(checkstyle_edit.public_single_caller_violations(root, source, start))
         reports.extend(checkstyle_edit.comment_violations(source, start))
     return reports

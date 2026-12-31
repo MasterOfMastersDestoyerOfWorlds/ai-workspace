@@ -368,12 +368,12 @@ def read_cached_classpath():
     return classpath
 
 
-def run_checkstyle(classpath, path, configuration=CHECKSTYLE_CONFIGURATION):
-    """Audits one Java file, returning checkstyle's combined output."""
+def run_checkstyle(classpath, *paths, configuration=CHECKSTYLE_CONFIGURATION):
+    """Audit the supplied files together, returning Checkstyle's combined output."""
     java = os.path.join(os.environ["JAVA_HOME"], "bin", "java") if os.environ.get("JAVA_HOME") else "java"
     try:
         finished = subprocess.run(
-            [java, "-cp", classpath, CHECKSTYLE_MAIN, "-c", configuration, path],
+            [java, "-cp", classpath, CHECKSTYLE_MAIN, "-c", configuration, *paths],
             capture_output=True,
             text=True,
             timeout=CHECKSTYLE_TIMEOUT_SECONDS,
@@ -386,6 +386,9 @@ def run_checkstyle(classpath, path, configuration=CHECKSTYLE_CONFIGURATION):
     # clean file.
     if "Unable to create Root Module" in output or "unable to parse configuration" in output:
         raise ClasspathUnavailable(f"checkstyle could not load {configuration}: {output.strip()[:300]}")
+    # A later file can abort a batch after earlier files already printed violations.
+    if finished.returncode < 0 or "CheckstyleException:" in finished.stderr:
+        raise ClasspathUnavailable(f"checkstyle aborted: {finished.stderr.strip()[:500]}")
     if finished.returncode and not any(VIOLATION_LINE.match(line.strip()) for line in output.splitlines()):
         raise ClasspathUnavailable(f"checkstyle failed: {output.strip()[:300]}")
     return output
@@ -466,10 +469,35 @@ def hunk_lines(diff_lines):
 
 def new_method_violations(classpath, path, base="HEAD"):
     """Return incremental Checkstyle violations on lines this change adds."""
+    return batch_method_violations(classpath, [path], base)[path]
+
+
+def batch_method_violations(classpath, paths, base="HEAD"):
+    """Run one incremental audit and filter each file against its own diff."""
+    if not paths:
+        return {}
     os.makedirs(CACHE_DIR, exist_ok=True)
     with open(INCREMENTAL_CONFIGURATION, "w", encoding="utf-8") as handle:
         handle.write(INCREMENTAL_CONFIGURATION_TEXT)
-    flagged = violation_lines(run_checkstyle(classpath, path, INCREMENTAL_CONFIGURATION), path)
+    sources = {os.path.normcase(os.path.abspath(path)): path for path in paths}
+    flagged = {path: [] for path in paths}
+    output = run_checkstyle(classpath, *paths, configuration=INCREMENTAL_CONFIGURATION)
+    for raw in output.splitlines():
+        match = VIOLATION_LINE.match(raw.strip())
+        if not match:
+            continue
+        body = match.group("body")
+        # Split at the line number, leaving drive letters and spaces in the filename.
+        location = re.fullmatch(r"(.+?\.java)(:\d+:.*)", body)
+        path = sources.get(os.path.normcase(os.path.abspath(location[1]))) if location else None
+        if path is None:
+            raise ClasspathUnavailable(f"cannot attribute Checkstyle diagnostic: {body}")
+        flagged[path].append(os.path.basename(path) + location[2])
+    return {path: filter_method_violations(path, lines, base) for path, lines in flagged.items()}
+
+
+def filter_method_violations(path, flagged, base):
+    """Keep findings applicable to the source type and added lines."""
     if not flagged:
         return []
     main_source = MAIN_SOURCE_SEGMENT in os.path.abspath(path)
