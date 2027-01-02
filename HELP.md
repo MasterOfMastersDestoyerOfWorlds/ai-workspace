@@ -33,9 +33,9 @@ positional arguments:
               and repeated command shapes.
     wt        abort, archive, clusters, commit, continue, done, export, gates,
               handoff, import, launch-add, launch-check, launch-list, migrate,
-              new, perf, reset, restore, snapshots, stage-checkpoint, stage-
-              cluster, stage-like, stage-moves, status, sync, watertight,
-              watertight-sweep
+              new, perf, rename, reset, restore, snapshots, stage-checkpoint,
+              stage-cluster, stage-like, stage-moves, status, sync,
+              watertight, watertight-sweep
 
 options:
   -h, --help  show this help message and exit
@@ -428,9 +428,9 @@ options:
 usage: ixd wt [-h] subcommand ...
 
 wt: abort, archive, clusters, commit, continue, done, export, gates, handoff,
-import, launch-add, launch-check, launch-list, migrate, new, perf, reset,
-restore, snapshots, stage-checkpoint, stage-cluster, stage-like, stage-moves,
-status, sync, watertight, watertight-sweep
+import, launch-add, launch-check, launch-list, migrate, new, perf, rename,
+reset, restore, snapshots, stage-checkpoint, stage-cluster, stage-like, stage-
+moves, status, sync, watertight, watertight-sweep
 
 positional arguments:
   subcommand
@@ -466,6 +466,8 @@ positional arguments:
                     it, and print the agent brief.
     perf            Run the ticket's perf-benchmarks in the worktree, compare
                     with master's baseline, refuse a regression.
+    rename          Move an unticketed checkout, its branch and its snapshots
+                    to a ticket number.
     reset           Snapshot the whole uncommitted change, then reset the
                     worktree to the commit it sits on.
     restore         Copy a file or directory as it stood in snapshot
@@ -885,6 +887,22 @@ options:
                         a selector to time instead of the ticket's perf-
                         benchmarks (repeatable)
   --ignore-acceptance   judge as if the definition of done accepted nothing
+```
+### ixd wt rename
+```
+usage: ixd wt rename [-h] source ticket
+
+Move an unticketed checkout, its branch and its snapshots to a ticket number.
+
+Close programs using the checkout first. Refresh any path-dependent virtual
+environment after the move. Ignored files and local handoffs move with the folder.
+
+positional arguments:
+  source      experiment name or absolute worktree path
+  ticket      existing ticket for the same repository
+
+options:
+  -h, --help  show this help message and exit
 ```
 ### ixd wt reset
 ```

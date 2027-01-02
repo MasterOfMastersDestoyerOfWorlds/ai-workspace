@@ -152,6 +152,7 @@ uv run black ixd hooks
 | [`ixd wt migrate`](#ixd-wt-migrate) | Move registered legacy worktrees to .ixd/worktrees, grouped by name. |
 | [`ixd wt new`](#ixd-wt-new) | Create the worktree and branch off the main branch, seed it, and print the agent brief. |
 | [`ixd wt perf`](#ixd-wt-perf) | Run the ticket's perf-benchmarks in the worktree, compare with master's baseline, refuse a regression. |
+| [`ixd wt rename`](#ixd-wt-rename) | Move an unticketed checkout, its branch and its snapshots to a ticket number. |
 | [`ixd wt reset`](#ixd-wt-reset) | Snapshot the whole uncommitted change, then reset the worktree to the commit it sits on. |
 | [`ixd wt restore`](#ixd-wt-restore) | Copy a file or directory as it stood in snapshot ``<number>`` back into the worktree. |
 | [`ixd wt snapshots`](#ixd-wt-snapshots) | List a worktree's snapshots, newest first, with the files each one changed. |
@@ -803,6 +804,22 @@ did not accept in the definition of done, refuses. The rules are in ``ixd/perf.p
 | `--fresh-baseline` | off | run master twice again, ignoring the records and the cache, and record that run |
 | `--benchmark` | — | a selector to time instead of the ticket's perf-benchmarks (repeatable) |
 | `--ignore-acceptance` | off | judge as if the definition of done accepted nothing |
+
+### ixd wt rename
+
+Move an unticketed checkout, its branch and its snapshots to a ticket number.
+
+```
+ixd wt rename SOURCE TICKET
+```
+
+Close programs using the checkout first. Refresh any path-dependent virtual
+environment after the move. Ignored files and local handoffs move with the folder.
+
+| argument | default | meaning |
+| --- | --- | --- |
+| SOURCE | required | experiment name or absolute worktree path |
+| TICKET | required | existing ticket for the same repository |
 
 ### ixd wt reset
 
