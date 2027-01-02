@@ -292,7 +292,10 @@ def finish_landings(items, keep_worktree, no_mark, multiple):
             continue
         print(f"== remove worktree {item.path} and branch {item.branch}")
         worktree.remove_worktree_record(item.main_checkout, item.path)
-        worktree.git(item.main_checkout, "branch", "-d", item.branch)
+        if not delete_merged_branch(item.main_checkout, item.branch, item.main_branch):
+            raise SystemExit(
+                f"{item.branch} is not merged into {item.main_branch}; branch and ticket left alone"
+            )
         if not close_last:
             editor.remove_folder(item.path)
 
@@ -533,6 +536,34 @@ def retire_folded_base(main_checkout, base, branch, keep_worktree, no_mark):
         mark_done_and_render(ticket["id"])
 
 
+def merged_into(main_checkout, branch, main_branch):
+    """Check local branches explicitly, even when a tag has the same name."""
+    if not main_branch or branch == main_branch:
+        return False
+    ancestor = subprocess.run(
+        [
+            "git",
+            "-C",
+            str(main_checkout),
+            "merge-base",
+            "--is-ancestor",
+            f"refs/heads/{branch}",
+            f"refs/heads/{main_branch}",
+        ],
+        capture_output=True,
+    )
+    return ancestor.returncode == 0
+
+
+def delete_merged_branch(main_checkout, branch, main_branch):
+    """Delete a local ticket branch only when the integration branch contains it."""
+    if not merged_into(main_checkout, branch, main_branch):
+        return False
+    # Git's -d checks the tracking upstream, which can still hold the pre-squash history.
+    worktree.git(main_checkout, "branch", "-D", "--", branch)
+    return True
+
+
 def clean_up_leftover(slot, main_checkout, no_mark=False):
     """Finish a land that stopped after the merge: branch gone, ticket DONE, editor off, folder gone.
 
@@ -548,17 +579,8 @@ def clean_up_leftover(slot, main_checkout, no_mark=False):
     state = f"branch {slot.name} still exists" if branch else f"branch {slot.name} is gone"
     print(f"== {slot.name}: git has no worktree there ({state}); cleaning up what is left")
     main_branch = worktree.git(main_checkout, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
-    merged = not branch or (
-        subprocess.run(
-            ["git", "-C", str(main_checkout), "merge-base", "--is-ancestor", slot.name, main_branch],
-            capture_output=True,
-        ).returncode
-        == 0
-    )
-    if branch and merged:
-        print(f"== {slot.name} is already in {main_branch}; deleting the branch")
-        worktree.git(main_checkout, "branch", "-d", slot.name)
-    elif branch:
+    merged = not branch or delete_merged_branch(main_checkout, slot.name, main_branch)
+    if not merged:
         print(f"== {slot.name} is not in {main_branch}; branch and ticket left alone")
     ticket = worktree.ticket_for(slot.name)
     marked = False
@@ -657,12 +679,7 @@ def require_already_merged(main_checkout, branch, main_branch):
     :param branch: the worktree's branch
     :param main_branch: the branch being landed onto
     """
-    ancestor = subprocess.run(
-        ["git", "-C", str(main_checkout), "merge-base", "--is-ancestor", branch, main_branch],
-        capture_output=True,
-        text=True,
-    )
-    if ancestor.returncode != 0:
+    if not merged_into(main_checkout, branch, main_branch):
         raise SystemExit(f"{branch} has no uncommitted change but is not merged into {main_branch}; refusing")
     print(f"== {branch} already merged into {main_branch}; cleaning up only")
 
